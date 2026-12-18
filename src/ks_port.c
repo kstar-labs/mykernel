@@ -157,6 +157,10 @@ static const struct ks_host_file_ops g_file_ops = {
     .newfstatat = ramfs_newfstatat,
     .getcwd = ramfs_getcwd,
     .faccessat = ramfs_faccessat,
+    .fcntl = ramfs_fcntl,
+    .dup = ramfs_dup,
+    .dup3 = ramfs_dup3,
+    .poll = ramfs_poll,
 };
 
 static const struct ks_host_task_ops g_task_ops = {

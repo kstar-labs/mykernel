@@ -286,6 +286,90 @@ int64_t ramfs_getcwd(char *buf, uint64_t size)
     return 2;
 }
 
+int64_t ramfs_dup(int oldfd)
+{
+    struct ramfs_fd *entry = ramfs_get_fd(oldfd);
+
+    if (entry == NULL)
+        return -RAMFS_EBADF;
+    for (int new_fd = 0; new_fd < RAMFS_MAX_FDS; new_fd++) {
+        if (g_fds[new_fd].used)
+            continue;
+        g_fds[new_fd] = *entry;
+        return new_fd;
+    }
+    return -24; /* EMFILE */
+}
+
+int64_t ramfs_dup3(int oldfd, int newfd, int flags)
+{
+    struct ramfs_fd *entry = ramfs_get_fd(oldfd);
+
+    (void)flags;
+    if (entry == NULL || newfd < 0 || newfd >= RAMFS_MAX_FDS || oldfd == newfd)
+        return -RAMFS_EBADF;
+    g_fds[newfd] = *entry;
+    return newfd;
+}
+
+int64_t ramfs_poll(struct ks_host_pollfd *fds, uint32_t nfds, int timeout_ms)
+{
+    int ready = 0;
+
+    (void)timeout_ms;
+    if (fds == NULL)
+        return -RAMFS_EBADF;
+    for (uint32_t i = 0U; i < nfds; i++) {
+        struct ramfs_fd *entry = ramfs_get_fd(fds[i].fd);
+
+        fds[i].revents = 0U;
+        if (entry == NULL) {
+            fds[i].revents = KS_POLLNVAL;
+            ready++;
+            continue;
+        }
+        if (entry->node->type == RAMFS_FILE && entry->offset < entry->node->size)
+            fds[i].revents |= KS_POLLIN;
+        else if (entry->node->type == RAMFS_CHAR)
+            fds[i].revents |= KS_POLLIN;
+        if (fds[i].revents != 0U)
+            ready++;
+    }
+    return ready;
+}
+
+int64_t ramfs_fcntl(int fd, int cmd, uint64_t arg)
+{
+    struct ramfs_fd *entry = ramfs_get_fd(fd);
+    int start_fd;
+
+    if (entry == NULL)
+        return -RAMFS_EBADF;
+    switch (cmd) {
+    case KS_F_DUPFD:
+    case KS_F_DUPFD_CLOEXEC:
+        start_fd = arg > 3U ? (int)arg : 3;
+        for (int new_fd = start_fd; new_fd < RAMFS_MAX_FDS; new_fd++) {
+            if (g_fds[new_fd].used)
+                continue;
+            g_fds[new_fd] = *entry;
+            return new_fd;
+        }
+        return -24; /* EMFILE */
+    case KS_F_GETFD:
+        return 0;
+    case KS_F_SETFD:
+        return 0;
+    case KS_F_GETFL:
+        return entry->flags;
+    case KS_F_SETFL:
+        entry->flags = (int)arg;
+        return 0;
+    default:
+        return -RAMFS_EBADF;
+    }
+}
+
 int64_t ramfs_faccessat(int dirfd, const char *path, int mode, int flags)
 {
     const struct ramfs_node *node;
