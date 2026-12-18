@@ -7311,10 +7311,32 @@ static int hostfs_copy_path(const char *upath, char *kpath)
 {
     if (upath == NULL)
         return -EFAULT;
-    if (copy_string_from_user(upath, kpath, HOSTFS_PATH_MAX) < 0)
-        return -EFAULT;
-    return 0;
+    /*
+       Copy byte-wise so a path that hits HOSTFS_PATH_MAX is reported as
+       ENAMETOOLONG, not EFAULT like an unmapped user string. This mirrors
+       native resolve_path_at()'s distinction between the two failures.
+    */
+    for (uint32_t i = 0U; i < HOSTFS_PATH_MAX - 1U; i++) {
+        char c;
+
+        if (copy_from_user_bytes(upath + i, &c, 1) < 0)
+            return -EFAULT;
+        kpath[i] = c;
+        if (c == '\0')
+            return 0;
+    }
+    kpath[HOSTFS_PATH_MAX - 1U] = '\0';
+    return -ENAMETOOLONG;
 }
+
+#define HOSTFS_COPY_PATH_OR_RETURN(regs, upath, kpath)                  \
+    do {                                                                \
+        int hostfs_path_rc = hostfs_copy_path((upath), (kpath));        \
+        if (hostfs_path_rc < 0) {                                       \
+            (regs)[0] = (uint64_t)(int64_t)hostfs_path_rc;              \
+            return;                                                     \
+        }                                                               \
+    } while (0)
 
 static int hostfs_open_flags_from_user(int flags)
 {
@@ -7503,10 +7525,7 @@ void openat_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[1], path) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], path);
     if ((flags & KS_O_CREAT) != 0) {
         struct ks_host_task_policy *policy = ks_task_policy();
 
@@ -7580,10 +7599,7 @@ void newfstatat_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[1], path) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], path);
     if (path[0] == '\0') {
         if (g_file_ops->fstat == NULL) {
             hostfs_enosys(regs);
@@ -7645,10 +7661,7 @@ void hostfs_statfs_handler(uint64_t regs[6], uint64_t syscall_num)
             hostfs_enosys(regs);
             return;
         }
-        if (hostfs_copy_path((const char *)(uintptr_t)regs[0], path) < 0) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            return;
-        }
+        HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[0], path);
         rc = g_file_ops->statfs(path, &hs);
     } else {
         if (g_file_ops->fstatfs == NULL) {
@@ -7724,10 +7737,7 @@ void chdir_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[0], path) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[0], path);
     regs[0] = (uint64_t)g_file_ops->chdir(path);
 }
 
@@ -7740,10 +7750,7 @@ void faccessat_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[1], path) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], path);
     regs[0] = (uint64_t)g_file_ops->faccessat((int)(int32_t)regs[0], path,
                                               (int)regs[2], 0);
 }
@@ -7757,10 +7764,7 @@ void unlinkat_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[1], path) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], path);
     regs[0] = (uint64_t)g_file_ops->unlinkat((int)(int32_t)regs[0], path,
                                              (int)(int32_t)regs[2]);
 }
@@ -7774,11 +7778,8 @@ static void hostfs_rename_common(uint64_t regs[6], int flags)
         hostfs_enosys(regs);
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[1], oldpath) < 0 ||
-        hostfs_copy_path((const char *)(uintptr_t)regs[3], newpath) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], oldpath);
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[3], newpath);
     regs[0] = (uint64_t)g_file_ops->renameat2((int)(int32_t)regs[0], oldpath,
                                               (int)(int32_t)regs[2], newpath, flags);
 }
@@ -7834,10 +7835,7 @@ void hostfs_mkdirat_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[1], path) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], path);
     {
         struct ks_host_task_policy *policy = ks_task_policy();
 
@@ -8195,10 +8193,7 @@ void readlinkat_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EINVAL;
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[1], path) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], path);
     len = regs[3];
     if (len > HOSTFS_READLINK_MAX)
         len = HOSTFS_READLINK_MAX;
@@ -8325,18 +8320,12 @@ void mknod_handler(uint64_t regs[6], task_t *current, bool at)
         dirfd = (int)(int32_t)regs[0];
         mode = (int)(int32_t)regs[2];
         dev = regs[3];
-        if (hostfs_copy_path((const char *)(uintptr_t)regs[1], path) < 0) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            return;
-        }
+        HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], path);
     } else {
         dirfd = AT_FDCWD;
         mode = (int)(int32_t)regs[1];
         dev = regs[2];
-        if (hostfs_copy_path((const char *)(uintptr_t)regs[0], path) < 0) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            return;
-        }
+        HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[0], path);
     }
     regs[0] = (uint64_t)g_file_ops->mknodat(dirfd, path, mode, dev);
 }
@@ -8352,11 +8341,8 @@ void linkat_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EPERM;
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[1], oldpath) < 0 ||
-        hostfs_copy_path((const char *)(uintptr_t)regs[3], newpath) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], oldpath);
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[3], newpath);
     regs[0] = (uint64_t)g_file_ops->linkat(
         (int)(int32_t)regs[0], oldpath, (int)(int32_t)regs[2], newpath,
         (int)(int32_t)regs[4]);
@@ -8372,11 +8358,8 @@ void symlinkat_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[0], target) < 0 ||
-        hostfs_copy_path((const char *)(uintptr_t)regs[2], linkpath) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[0], target);
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[2], linkpath);
     regs[0] = (uint64_t)g_file_ops->symlinkat(
         target, (int)(int32_t)regs[1], linkpath);
 }
@@ -8913,17 +8896,11 @@ void chmod_handler(uint64_t regs[6], task_t *current, bool at)
     if (at) {
         dirfd = (int)(int32_t)regs[0];
         mode = (int)(int32_t)regs[2];
-        if (hostfs_copy_path((const char *)(uintptr_t)regs[1], path) < 0) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            return;
-        }
+        HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], path);
     } else {
         dirfd = AT_FDCWD;
         mode = (int)(int32_t)regs[1];
-        if (hostfs_copy_path((const char *)(uintptr_t)regs[0], path) < 0) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            return;
-        }
+        HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[0], path);
     }
     regs[0] = (uint64_t)g_file_ops->chmodat(dirfd, path, mode, 0);
 }
@@ -8946,19 +8923,13 @@ void chown_handler(uint64_t regs[6], task_t *current, bool at)
         uid = (uint32_t)regs[2];
         gid = (uint32_t)regs[3];
         flags = (int)(int32_t)regs[4];
-        if (hostfs_copy_path((const char *)(uintptr_t)regs[1], path) < 0) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            return;
-        }
+        HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], path);
     } else {
         dirfd = AT_FDCWD;
         uid = (uint32_t)regs[1];
         gid = (uint32_t)regs[2];
         flags = 0;
-        if (hostfs_copy_path((const char *)(uintptr_t)regs[0], path) < 0) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            return;
-        }
+        HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[0], path);
     }
     regs[0] = (uint64_t)g_file_ops->chownat(dirfd, path, uid, gid, flags);
 }
@@ -8997,10 +8968,7 @@ void utimensat_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    if (hostfs_copy_path((const char *)(uintptr_t)regs[1], path) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1], path);
     if (regs[2] != 0U) {
         if (copy_from_user_bytes((const void *)(uintptr_t)regs[2], times,
                                  sizeof(times)) < 0) {
@@ -9028,6 +8996,7 @@ void umount2_handler(uint64_t regs[6], task_t *current)
 #endif /* KS_ENABLE_FS && !KS_ENABLE_NATIVE_FS */
 
 /* End of source-local macros. */
+#undef HOSTFS_COPY_PATH_OR_RETURN
 #undef HOSTFS_DENTS_CHUNK
 #undef HOSTFS_EPOLL_MAX_EVENTS
 #undef HOSTFS_IOV_MAX

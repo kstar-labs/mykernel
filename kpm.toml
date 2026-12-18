@@ -24,4 +24,4 @@ source = "git:https://cxc.net.cn/kpm/git/kt.git"
 
 [[package]]
 name = "ks"
-source = "git:https://github.com/pengzechen/ks-lab#bc764cb035f9144ef0cd3cbbe1f9a159df9e02ca"
+source = "git:https://github.com/pengzechen/ks-lab#981f88f185e82bb59df77ed372fe4514fb0c2075"
