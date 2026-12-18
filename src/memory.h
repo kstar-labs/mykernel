@@ -3,7 +3,13 @@
 
 #include "kb.h"
 
-/* Initialize the km physical page manager from boot memory information. */
+/* Initialize the km physical page manager and slab allocator. */
 void memory_init(const struct kb_boot_info *boot);
+
+/* General kernel allocation API. Page functions return physical addresses. */
+uint64_t mykernel_alloc_pages(size_t pages);
+bool mykernel_free_pages(uint64_t pa, size_t pages);
+void *mykernel_kmalloc(size_t size);
+bool mykernel_kfree(void *ptr);
 
 #endif /* MYKERNEL_MEMORY_H */

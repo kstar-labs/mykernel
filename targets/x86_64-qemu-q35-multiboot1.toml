@@ -24,6 +24,7 @@ cflags = [
   "-fno-pic", "-fno-pie", "-mcmodel=small", "-mno-red-zone",
   "-mno-mmx", "-mno-sse", "-mno-sse2", "-mno-80387",
   "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-nostdinc",
+  "-fno-omit-frame-pointer",
   "-DKB_CONFIG_DEBUG=1", "-DKB_CONFIG_CPU_COUNT=$(SMP)",
   "-DKT_CONFIG_SMP_CPUS=$(SMP)", "-DKT_CONFIG_ENABLE_LOG=0",
   "-DKT_CONFIG_ENABLE_LATENCY=0", "-DKT_CONFIG_ENABLE_BUILTIN_CPU_PORT=1",

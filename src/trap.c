@@ -1,6 +1,7 @@
 /* Minimal IDT and trap dispatch for mykernel's kt port. */
 #include "idt.h"
 
+#include "backtrace.h"
 #include "kb.h"
 #include "kt.h"
 #include "lapic.h"
@@ -110,6 +111,7 @@ void trap_dispatch(struct trap_frame *frame)
         kb_debug_puts(" rip=");
         kb_debug_hex64(frame->rip);
         kb_debug_puts("\n");
+        mykernel_backtrace(frame->rbp, frame->rip);
         kb_system_poweroff();
     }
     g_irq_depth[cpu]--;

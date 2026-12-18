@@ -10,6 +10,7 @@
 #include "km.h"
 
 #define MEMORY_ARENA_SIZE      (256U * 1024U)
+#define MEMORY_SLAB_ARENA_SIZE (128U * 1024U)
 #define MEMORY_LOW_LIMIT       (1ULL << 20)   /* low 1 MiB: firmware / Multiboot data */
 #define MEMORY_IDENTITY_LIMIT  (1ULL << 30)   /* kb initial 0..1 GiB identity map */
 
@@ -17,7 +18,73 @@ extern char _skernel[];
 extern char _ebss[];
 
 static uint8_t g_memory_arena[MEMORY_ARENA_SIZE] KM_ALIGNED(4096);
+static uint8_t g_slab_arena[MEMORY_SLAB_ARENA_SIZE] KM_ALIGNED(16);
 static struct km_pmm g_memory_pmm;
+static struct km_slab g_memory_slab;
+static struct km_page_provider g_page_provider;
+static uint32_t g_memory_lock;
+
+static uint64_t memory_lock_irq(void)
+{
+    uint64_t flags;
+
+    __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    while (__atomic_exchange_n(&g_memory_lock, 1U, __ATOMIC_ACQUIRE) != 0U)
+        __asm__ volatile("pause");
+    return flags;
+}
+
+static void memory_unlock_irq(uint64_t flags)
+{
+    __atomic_store_n(&g_memory_lock, 0U, __ATOMIC_RELEASE);
+    __asm__ volatile("pushq %0; popfq" : : "r"(flags) : "memory", "cc");
+}
+
+uint64_t mykernel_alloc_pages(size_t pages)
+{
+    uint64_t flags = memory_lock_irq();
+    uint64_t pa = 0U;
+    km_status_t status = km_pmm_alloc_pages(&g_memory_pmm, pages, &pa);
+
+    memory_unlock_irq(flags);
+    return status == KM_OK ? pa : 0U;
+}
+
+bool mykernel_free_pages(uint64_t pa, size_t pages)
+{
+    uint64_t flags = memory_lock_irq();
+    km_status_t status = km_pmm_free_pages(&g_memory_pmm, pa, pages);
+
+    memory_unlock_irq(flags);
+    return status == KM_OK;
+}
+
+void *mykernel_kmalloc(size_t size)
+{
+    uint64_t flags;
+    void *ptr = NULL;
+    km_status_t status;
+
+    if (g_memory_slab.state == NULL)
+        return NULL;
+    flags = memory_lock_irq();
+    status = km_slab_alloc(&g_memory_slab, size, &ptr);
+    memory_unlock_irq(flags);
+    return status == KM_OK ? ptr : NULL;
+}
+
+bool mykernel_kfree(void *ptr)
+{
+    uint64_t flags;
+    km_status_t status;
+
+    if (g_memory_slab.state == NULL)
+        return false;
+    flags = memory_lock_irq();
+    status = km_slab_free(&g_memory_slab, ptr);
+    memory_unlock_irq(flags);
+    return status == KM_OK;
+}
 
 static void memory_fail(const char *what, km_status_t status)
 {
@@ -162,4 +229,44 @@ void memory_init(const struct kb_boot_info *boot)
     kb_debug_puts("memory: free pages after test=");
     memory_print_u64(after.free_pages);
     kb_debug_puts("\n");
+
+    status = km_pmm_page_provider(&g_memory_pmm, &g_page_provider);
+    if (status != KM_OK)
+        memory_fail("page provider", status);
+    {
+        struct km_slab_config slab_config;
+
+        slab_config.pages = g_page_provider;
+        slab_config.slab_order = 1U;
+        slab_config.max_order = 4U;
+        slab_config.max_slabs = 64U;
+        slab_config.max_large = 16U;
+        status = km_slab_metadata_size(&slab_config, &required);
+        if (status != KM_OK)
+            memory_fail("slab metadata size", status);
+        if (required > sizeof(g_slab_arena)) {
+            kb_debug_puts("memory: slab arena too small, required=");
+            memory_print_u64((uint64_t)required);
+            kb_debug_puts("\n");
+            kb_system_poweroff();
+        }
+        status = km_slab_init(&g_memory_slab, &slab_config, g_slab_arena,
+                              sizeof(g_slab_arena));
+        if (status != KM_OK)
+            memory_fail("slab init", status);
+    }
+    {
+        void *small = mykernel_kmalloc(64U);
+        void *large = mykernel_kmalloc(4096U);
+
+        if (small == NULL || large == NULL) {
+            kb_debug_puts("memory: slab allocation test failed\n");
+            kb_system_poweroff();
+        }
+        if (!mykernel_kfree(small) || !mykernel_kfree(large)) {
+            kb_debug_puts("memory: slab free test failed\n");
+            kb_system_poweroff();
+        }
+    }
+    kb_debug_puts("memory: slab/kmalloc ready\n");
 }

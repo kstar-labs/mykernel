@@ -16,6 +16,7 @@
 #include "kt.h"
 #include "kt_ports.h"
 #include "lapic.h"
+#include "memory.h"
 #include "smp.h"
 
 static volatile uint64_t g_worker_cpus;
@@ -33,10 +34,15 @@ static void worker_entry(void *arg)
 
 static void controller_entry(void *arg)
 {
-    struct kt_task *workers[KB_CONFIG_CPU_COUNT];
+    struct kt_task **workers;
     int status;
 
     (void)arg;
+    workers = mykernel_kmalloc(sizeof(*workers) * KB_CONFIG_CPU_COUNT);
+    if (workers == NULL) {
+        kb_debug_puts("kt: controller kmalloc failed\n");
+        kb_system_poweroff();
+    }
     for (uint32_t cpu = 0U; cpu < KB_CONFIG_CPU_COUNT; cpu++) {
         struct kt_task_attr attr;
 
@@ -66,6 +72,10 @@ static void controller_entry(void *arg)
     kb_debug_puts("kt: workers joined, cpu mask=");
     kb_debug_hex64(__atomic_load_n(&g_worker_cpus, __ATOMIC_ACQUIRE));
     kb_debug_puts("\n");
+    if (!mykernel_kfree(workers)) {
+        kb_debug_puts("kt: controller kfree failed\n");
+        kb_system_poweroff();
+    }
     kb_debug_puts("kt: kt demo complete\n");
     kb_system_poweroff();
 }
