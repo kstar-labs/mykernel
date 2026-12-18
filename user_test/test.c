@@ -192,6 +192,64 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── eventfd and epoll test ──────────────────────────────────────── */
+
+struct test_epoll_event {
+    unsigned int events;
+    unsigned long data;
+} __attribute__((packed));
+
+static void run_io_test(void)
+{
+    static const char ok[] = "io-ok\n";
+    static const char fail[] = "io-failed\n";
+    unsigned long value = 5U;
+    unsigned long readback = 0U;
+    struct test_epoll_event ctl;
+    struct test_epoll_event events[2];
+    int efd;
+    int epfd;
+    long rc;
+
+    efd = (int)syscall2(290, 0, 0); /* eventfd2 */
+    if (efd < 0)
+        goto fail;
+    if (syscall3(1, efd, (long)&value, 8) != 8)
+        goto fail_close_efd;
+    if (syscall3(0, efd, (long)&readback, 8) != 8 || readback != 5U)
+        goto fail_close_efd;
+    epfd = (int)syscall2(291, 0, 0); /* epoll_create1 */
+    if (epfd < 0)
+        goto fail_close_efd;
+    ctl.events = 0x1U; /* EPOLLIN */
+    ctl.data = 123U;
+    rc = syscall5(233, epfd, 1, efd, (long)&ctl, 0); /* epoll_ctl ADD */
+    if (rc != 0)
+        goto fail_close_epfd;
+    rc = syscall4(232, epfd, (long)events, 2, 0); /* epoll_pwait */
+    if (rc != 0)
+        goto fail_close_epfd;
+    if (syscall3(1, efd, (long)&value, 8) != 8)
+        goto fail_close_epfd;
+    rc = syscall4(232, epfd, (long)events, 2, 0);
+    if (rc != 1 || events[0].events != 0x1U || events[0].data != 123U)
+        goto fail_close_epfd;
+    if (syscall1(3, epfd) != 0)
+        goto fail_close_efd;
+    if (syscall1(3, efd) != 0)
+        goto fail;
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+
+fail_close_epfd:
+    (void)syscall1(3, epfd);
+fail_close_efd:
+    (void)syscall1(3, efd);
+fail:
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
 /* ── metadata and read-only ramfs test ───────────────────────────── */
 
 static void run_fsops_test(void)
@@ -664,6 +722,8 @@ int user_test_main(int argc, char **argv)
         run_cwd_test();
     else if (argc > 1 && string_equal(argv[1], "fsops"))
         run_fsops_test();
+    else if (argc > 1 && string_equal(argv[1], "io"))
+        run_io_test();
     else if (argc > 1 && string_equal(argv[1], "self-ok"))
         run_self_ok();
     else
