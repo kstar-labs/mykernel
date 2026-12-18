@@ -377,13 +377,33 @@ static uint64_t ramfs_bytes_to_u64(const uint8_t *src)
     return value;
 }
 
+static void ramfs_epoll_drop_fd(int fd)
+{
+    for (uint32_t e = 0U; e < RAMFS_MAX_EPOLLS; e++) {
+        struct ramfs_epoll *epoll = &g_epolls[e];
+
+        if (!epoll->used)
+            continue;
+        for (uint32_t i = 0U; i < epoll->count;) {
+            if (epoll->items[i].fd != fd) {
+                i++;
+                continue;
+            }
+            epoll->items[i] = epoll->items[epoll->count - 1U];
+            epoll->count--;
+        }
+    }
+}
+
 void ramfs_fd_table_clear(struct ramfs_fd *fds)
 {
     if (fds == NULL)
         return;
     for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++) {
-        if (fds[i].used)
+        if (fds[i].used) {
+            ramfs_epoll_drop_fd((int)i);
             ramfs_ofd_put(fds[i].ofd);
+        }
         fds[i] = (struct ramfs_fd){ 0 };
     }
 }
@@ -395,6 +415,7 @@ void ramfs_fd_table_close_cloexec(struct ramfs_fd *fds)
     for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++) {
         if (!fds[i].used || !fds[i].cloexec)
             continue;
+        ramfs_epoll_drop_fd((int)i);
         ramfs_ofd_put(fds[i].ofd);
         fds[i] = (struct ramfs_fd){ 0 };
     }
@@ -522,6 +543,7 @@ int64_t ramfs_close(int fd)
 
     if (entry == NULL)
         return -RAMFS_EBADF;
+    ramfs_epoll_drop_fd(fd);
     ramfs_ofd_put(entry->ofd);
     *entry = (struct ramfs_fd){ 0 };
     return 0;
