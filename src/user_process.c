@@ -10,6 +10,7 @@
 #include "kb.h"
 #include "km.h"
 #include "kt.h"
+#include "ramfs.h"
 #include "syscall.h"
 #include "tss.h"
 #include "user_loader.h"
@@ -40,6 +41,7 @@ struct user_process {
     uint32_t groups[USER_MAX_GROUPS];
     struct ks_host_task_policy policy;
     struct ks_host_signal_state signal;
+    struct ramfs_fd fds[RAMFS_MAX_FDS];
     uint64_t signal_mask;
     uint64_t signal_saved_mask;
     bool used;
@@ -186,6 +188,7 @@ int user_process_run_init(void)
     process->has_child = false;
     process->child_pid = 0U;
     process->child_slot = -1;
+    ramfs_fd_table_init(process->fds);
 
     ext->base.domain = KT_TASK_DOMAIN_UTHREAD;
     ext->base.ops = &g_user_ext_ops;
@@ -314,6 +317,7 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     child->policy.pdeathsig = 0U;
     child->policy.robust_list = 0U;
     child->policy.start_time_ns = kt_time_now_ns();
+    ramfs_fd_table_copy(child->fds, parent->fds);
     child->signal = parent->signal;
     child->signal.pending = 0U;
     for (uint32_t i = 0U; i < KS_NSIG; i++)
@@ -536,9 +540,11 @@ void user_process_context_switch(struct kt_task *prev, struct kt_task *next)
         g_syscall_kernel_rsp = next->stack_high;
         user_space_set_table(&next_process->table);
         mykernel_set_fs_base(next_process->fs_base);
+        ramfs_set_active_fds(next_process->fds);
     } else {
         boot_root = km_host_virt_to_phys(kb_x86_64_boot_pml4);
         next_root = boot_root;
+        ramfs_set_active_fds(NULL);
     }
     mykernel_load_cr3(next_root);
 }
@@ -866,6 +872,7 @@ static void user_process_exit_common(int status, int exit_signal)
 
     if (process == NULL)
         kt_task_exit(status);
+    ramfs_fd_table_clear(process->fds);
     if (process->ctid_ptr != 0U) {
         uint32_t zero = 0U;
 

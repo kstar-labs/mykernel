@@ -4,7 +4,22 @@
 #include "ks_shim.h"
 #include "ks.h"
 
+#define RAMFS_MAX_FDS 16U
+
+struct ramfs_node;
+
+struct ramfs_fd {
+    const struct ramfs_node *node;
+    uint64_t offset;
+    int flags;
+    bool used;
+};
+
 void ramfs_init(void);
+void ramfs_fd_table_init(struct ramfs_fd *fds);
+void ramfs_fd_table_copy(struct ramfs_fd *dst, const struct ramfs_fd *src);
+void ramfs_fd_table_clear(struct ramfs_fd *fds);
+void ramfs_set_active_fds(struct ramfs_fd *fds);
 int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode);
 int64_t ramfs_close(int fd);
 int64_t ramfs_read(int fd, void *kbuf, uint64_t len);
