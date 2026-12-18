@@ -8624,6 +8624,8 @@ void poll_handler(uint64_t regs[6], uint64_t syscall_num, task_t *current)
 {
     struct ks_host_pollfd kfds[HOSTFS_POLL_MAX];
     uint64_t nfds64 = regs[1];
+    uint64_t saved_mask = 0U;
+    bool restore_mask;
     int timeout_ms;
     int64_t rc;
     int ready = 0;
@@ -8683,7 +8685,14 @@ void poll_handler(uint64_t regs[6], uint64_t syscall_num, task_t *current)
             kfds[i].revents = 0;
     }
 
+    restore_mask = syscall_num == LINUX_SYS_PPOLL && regs[3] != 0U;
+    if (restore_mask) {
+        saved_mask = ks_signal_mask_get();
+        ks_signal_mask_set(0U);
+    }
     rc = g_file_ops->poll(kfds, (uint32_t)nfds64, timeout_ms);
+    if (restore_mask)
+        ks_signal_mask_set(saved_mask);
     if (rc < 0) {
         regs[0] = (uint64_t)rc;
         return;
@@ -8775,6 +8784,8 @@ void select_handler(uint64_t regs[6], uint64_t syscall_num, task_t *current)
     int nfds = (int)(int32_t)regs[0];
     uint64_t bytes;
     unsigned nk = 0U;
+    uint64_t saved_mask = 0U;
+    bool restore_mask;
     int timeout_ms;
     int ready = 0;
     int64_t rc;
@@ -8841,7 +8852,14 @@ void select_handler(uint64_t regs[6], uint64_t syscall_num, task_t *current)
         nk++;
     }
 
+    restore_mask = syscall_num == LINUX_SYS_PSELECT6 && regs[5] != 0U;
+    if (restore_mask) {
+        saved_mask = ks_signal_mask_get();
+        ks_signal_mask_set(0U);
+    }
     rc = g_file_ops->poll(kfds, nk, timeout_ms);
+    if (restore_mask)
+        ks_signal_mask_set(saved_mask);
     if (rc < 0) {
         regs[0] = (uint64_t)rc;
         return;
@@ -8897,13 +8915,19 @@ void select_handler(uint64_t regs[6], uint64_t syscall_num, task_t *current)
 
 void epoll_create1_handler(uint64_t regs[6], task_t *current)
 {
+    int flags = (int)(int32_t)regs[0];
+
     (void)current;
+    if ((flags & ~KS_EPOLL_CLOEXEC) != 0) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
     if (g_file_ops == NULL || g_file_ops->epoll_create1 == NULL) {
         hostfs_enosys(regs);
         return;
     }
     regs[0] = (uint64_t)hostfs_close_if_over_nofile(
-        g_file_ops->epoll_create1((int)(int32_t)regs[0]));
+        g_file_ops->epoll_create1(flags));
 }
 
 void epoll_ctl_handler(uint64_t regs[6], task_t *current)
@@ -8913,6 +8937,11 @@ void epoll_ctl_handler(uint64_t regs[6], task_t *current)
     int op = (int)(int32_t)regs[1];
 
     (void)current;
+    if (op != KS_EPOLL_CTL_ADD && op != KS_EPOLL_CTL_DEL &&
+        op != KS_EPOLL_CTL_MOD) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
     if (g_file_ops == NULL || g_file_ops->epoll_ctl == NULL) {
         hostfs_enosys(regs);
         return;
@@ -8985,13 +9014,20 @@ void epoll_pwait_handler(uint64_t regs[6], task_t *current)
 
 void eventfd2_handler(uint64_t regs[6], task_t *current)
 {
+    int flags = (int)(int32_t)regs[1];
+
     (void)current;
+    if ((flags & ~(KS_EFD_SEMAPHORE | KS_EFD_NONBLOCK |
+                   KS_EFD_CLOEXEC)) != 0) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
     if (g_file_ops == NULL || g_file_ops->eventfd2 == NULL) {
         hostfs_enosys(regs);
         return;
     }
     regs[0] = (uint64_t)hostfs_close_if_over_nofile(
-        g_file_ops->eventfd2((uint32_t)regs[0], (int)(int32_t)regs[1]));
+        g_file_ops->eventfd2((uint32_t)regs[0], flags));
 }
 
 void chmod_handler(uint64_t regs[6], task_t *current, bool at)
