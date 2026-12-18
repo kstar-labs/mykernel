@@ -8969,6 +8969,8 @@ void epoll_pwait_handler(uint64_t regs[6], task_t *current)
     void *uevents = (void *)(uintptr_t)regs[1];
     int maxevents = (int)(int32_t)regs[2];
     int timeout_ms = (int)(int32_t)regs[3];
+    uint64_t saved_mask = 0U;
+    bool restore_mask = regs[4] != 0U;
     uint64_t bytes;
     int64_t rc;
 
@@ -8988,8 +8990,14 @@ void epoll_pwait_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EFAULT;
         return;
     }
+    if (restore_mask) {
+        saved_mask = ks_signal_mask_get();
+        ks_signal_mask_set(0U);
+    }
     rc = g_file_ops->epoll_pwait((int)(int32_t)regs[0], kevents,
                                  maxevents, timeout_ms);
+    if (restore_mask)
+        ks_signal_mask_set(saved_mask);
     if (rc < 0) {
         regs[0] = (uint64_t)rc;
         return;
