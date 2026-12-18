@@ -33,10 +33,40 @@ cflags = [
   "-MMD", "-MP",
 ]
 
+[[compile_profile]]
+name = "user"
+cflags = [
+  "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
+  "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+  "-fno-pic", "-fno-pie", "-mno-red-zone",
+  "-mno-mmx", "-mno-sse", "-mno-sse2", "-mno-80387",
+  "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+  "-nostdinc",
+]
+
+[[compile_group]]
+name = "user"
+sources = ["user_test"]
+profile = "user"
+
+[[link_target]]
+name = "user_test"
+inputs = ["user"]
+ldflags = [
+  "-nostdlib", "-nostartfiles", "-nodefaultlibs", "-no-pie",
+  "-Wl,-e,_start",
+  "-Wl,-z,max-page-size=0x1000", "-Wl,--build-id=none",
+  "-Wl,--no-warn-rwx-segments",
+]
+linker_script = "user_test/link.ld"
+output = "build/user-test.elf"
+format = "elf"
+
 [[compile_group]]
 name = "hello"
 sources = ["src"]
 deps = ["kb", "km", "kt", "ks"]
+needs = ["user_test"]
 profile = "kernel"
 
 [[link_target]]

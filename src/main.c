@@ -1,4 +1,7 @@
 #include "kb.h"
+
+extern char user_elf_start[];
+extern char user_elf_end[];
 #include "memory.h"
 #include "ks_port.h"
 #include "kt_demo.h"
@@ -20,6 +23,9 @@ void kb_payload_entry(const struct kb_boot_info *boot)
         kb_system_poweroff();
     }
     kb_debug_puts("mykernel: kb boot ok\n");
+    kb_debug_puts("elf: embedded test image bytes=");
+    kb_debug_hex64((uint64_t)(user_elf_end - user_elf_start));
+    kb_debug_puts("\n");
     memory_init(boot);
     kb_debug_puts("mykernel: memory init complete\n");
     user_space_init();
