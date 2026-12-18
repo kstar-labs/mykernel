@@ -8,6 +8,7 @@
 #include "km.h"
 #include "kb.h"
 #include "kt.h"
+#include "user_memory.h"
 #include "user_space.h"
 
 #define IA32_FS_BASE 0xC0000100U
@@ -150,6 +151,12 @@ static const struct ks_host_memory_ops g_memory_ops = {
     .copy_string_to_user = port_copy_string_to_user,
     .user_range_accessible = port_user_range_accessible,
     .page_size = port_page_size,
+    .brk = user_memory_brk,
+    .sbrk = user_memory_sbrk,
+    .mmap = user_memory_mmap,
+    .munmap = user_memory_munmap,
+    .mprotect = user_memory_mprotect,
+    .mremap = user_memory_mremap,
 };
 
 static const struct ks_host_file_ops g_file_ops = {

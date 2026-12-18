@@ -42,11 +42,26 @@ static void user_table_free(void *ctx, uint64_t pa, size_t bytes)
         (void)mykernel_free_pages(pa, 1U);
 }
 
+static void user_tlb_flush(void *ctx, uint64_t va, uint64_t size)
+{
+    uint64_t end;
+
+    (void)ctx;
+    if (size == 0U || va > ~(uint64_t)0 - size)
+        return;
+    end = va + size;
+    va &= ~(KM_PAGE_SIZE - 1U);
+    while (va < end) {
+        __asm__ volatile("invlpg (%0)" : : "r"(va) : "memory");
+        va += KM_PAGE_SIZE;
+    }
+}
+
 static const struct km_pgtable_page_ops g_user_page_ops = {
     .ctx = NULL,
     .alloc_table = user_table_alloc,
     .free_table = user_table_free,
-    .flush_tlb = NULL,
+    .flush_tlb = user_tlb_flush,
 };
 
 static void user_space_fail(const char *what, km_status_t status)
@@ -100,6 +115,21 @@ uint64_t user_space_alloc_map_page(uint64_t va, bool write, bool execute)
         return 0U;
     }
     return pa;
+}
+
+bool user_space_unmap_page(uint64_t va)
+{
+    struct km_pgtable_walk_result walk;
+    uint64_t pa;
+
+    if (g_user_table.root_pa == 0U || (va & (KM_PAGE_SIZE - 1U)) != 0U)
+        return false;
+    if (!user_lookup(va, false, &walk) || walk.leaf_size != KM_PAGE_SIZE)
+        return false;
+    pa = walk.leaf_pa + (va - walk.va_base);
+    if (km_pgtable_unmap_page(&g_user_table, &g_user_page_ops, va) != KM_OK)
+        return false;
+    return mykernel_free_pages(pa, 1U);
 }
 
 bool user_space_copy_from_user(void *dst, const void *src, size_t len)
