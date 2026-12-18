@@ -247,6 +247,7 @@ static void run_io_test(void)
     struct test_epoll_event ctl;
     struct test_epoll_event events[2];
     int efd;
+    int old_efd;
     int epfd;
     long rc;
 
@@ -272,6 +273,17 @@ static void run_io_test(void)
         goto fail_close_epfd;
     rc = syscall4(232, epfd, (long)events, 2, 0);
     if (rc != 1 || events[0].events != 0x1U || events[0].data != 123U)
+        goto fail_close_epfd;
+    old_efd = efd;
+    if (syscall1(3, efd) != 0)
+        goto fail_close_epfd;
+    efd = (int)syscall2(290, 0, 0); /* eventfd2 reuses the fd */
+    if (efd < 0 || efd != old_efd)
+        goto fail_close_epfd;
+    if (syscall3(1, efd, (long)&value, 8) != 8)
+        goto fail_close_epfd;
+    rc = syscall4(232, epfd, (long)events, 2, 0);
+    if (rc != 0) /* stale epoll item must have been removed */
         goto fail_close_epfd;
     if (syscall1(3, epfd) != 0)
         goto fail_close_efd;
