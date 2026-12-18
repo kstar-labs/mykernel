@@ -72,6 +72,32 @@ static void exit_now(int status)
     }
 }
 
+static int string_equal(const char *left, const char *right)
+{
+    while (*left != '\0' && *left == *right) {
+        left++;
+        right++;
+    }
+    return *left == *right;
+}
+
+static void install_signal_handler(int signo, void (*handler)(int))
+{
+    struct kernel_sigaction act;
+
+    act.handler = handler;
+    act.flags = 0U;
+    act.restorer = 0;
+    act.mask = 0U;
+    if (syscall4(13, signo, (long)&act, 0, 8) < 0) {
+        static const char message[] = "sigaction-failed\n";
+        write_text(message, sizeof(message) - 1U);
+        exit_now(1);
+    }
+}
+
+/* ── PR_SET_PDEATHSIG test ───────────────────────────────────────── */
+
 static void pdeath_handler(int sig)
 {
     static const char message[] = "pdeathsig-ok\n";
@@ -81,23 +107,10 @@ static void pdeath_handler(int sig)
     exit_now(0);
 }
 
-static void child_main(void)
+static void child_pdeath_main(void)
 {
-    struct kernel_sigaction act;
-    long rc;
-
-    act.handler = pdeath_handler;
-    act.flags = 0U;
-    act.restorer = 0;
-    act.mask = 0U;
-    rc = syscall4(13, 10, (long)&act, 0, 8);
-    if (rc < 0) {
-        static const char message[] = "sigaction-failed\n";
-        write_text(message, sizeof(message) - 1U);
-        exit_now(1);
-    }
-    rc = syscall5(157, 1, 10, 0, 0, 0);
-    if (rc < 0) {
+    install_signal_handler(10, pdeath_handler);
+    if (syscall5(157, 1, 10, 0, 0, 0) < 0) {
         static const char message[] = "prctl-failed\n";
         write_text(message, sizeof(message) - 1U);
         exit_now(1);
@@ -107,16 +120,13 @@ static void child_main(void)
     }
 }
 
-int user_test_main(int argc, char **argv)
+static void run_pdeath_test(void)
 {
     struct timespec delay;
-    long pid;
+    long pid = syscall0(57);
 
-    (void)argc;
-    (void)argv;
-    pid = syscall0(57);
     if (pid == 0)
-        child_main();
+        child_pdeath_main();
     if (pid < 0) {
         static const char message[] = "fork-failed\n";
         write_text(message, sizeof(message) - 1U);
@@ -126,5 +136,67 @@ int user_test_main(int argc, char **argv)
     delay.tv_nsec = 0;
     (void)syscall2(35, (long)&delay, 0);
     exit_now(0);
+}
+
+/* ── nanosleep EINTR test ─────────────────────────────────────────── */
+
+static volatile int g_sleep_signal;
+
+static void sleep_handler(int sig)
+{
+    g_sleep_signal = sig;
+}
+
+static void child_sleep_main(void)
+{
+    struct timespec request;
+    struct timespec remaining;
+
+    install_signal_handler(10, sleep_handler);
+    request.tv_sec = 5;
+    request.tv_nsec = 0;
+    remaining.tv_sec = -1;
+    remaining.tv_nsec = -1;
+    if (syscall2(35, (long)&request, (long)&remaining) != -4 ||
+        g_sleep_signal != 10 ||
+        (remaining.tv_sec <= 0 && remaining.tv_nsec <= 0)) {
+        static const char message[] = "sleep-eintr-failed\n";
+        write_text(message, sizeof(message) - 1U);
+        exit_now(1);
+    }
+    {
+        static const char message[] = "sleep-eintr-ok\n";
+        write_text(message, sizeof(message) - 1U);
+    }
+    exit_now(0);
+}
+
+static void run_sleep_test(void)
+{
+    struct timespec delay;
+    int status = 0;
+    long pid = syscall0(57);
+
+    if (pid == 0)
+        child_sleep_main();
+    if (pid < 0) {
+        static const char message[] = "fork-failed\n";
+        write_text(message, sizeof(message) - 1U);
+        exit_now(1);
+    }
+    delay.tv_sec = 1;
+    delay.tv_nsec = 0;
+    (void)syscall2(35, (long)&delay, 0);
+    (void)syscall2(62, pid, 10);
+    (void)syscall4(61, pid, (long)&status, 0, 0);
+    exit_now(0);
+}
+
+int user_test_main(int argc, char **argv)
+{
+    if (argc > 1 && string_equal(argv[1], "sleep"))
+        run_sleep_test();
+    else
+        run_pdeath_test();
     return 0;
 }

@@ -38,6 +38,7 @@ struct ks_host_task_policy *user_process_task_policy(void);
 struct ks_host_task_policy *user_process_task_policy_by_pid(
     int pid, uint32_t *uid, uint32_t *euid);
 struct ks_host_signal_state *user_process_signal_state(void);
+bool user_process_signal_pending_effective(void);
 int user_process_send_signal(int pid, int tid, int sig);
 uint64_t user_process_signal_mask_get(void);
 void user_process_signal_mask_set(uint64_t mask);

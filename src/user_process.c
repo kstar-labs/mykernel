@@ -662,6 +662,42 @@ struct ks_host_signal_state *user_process_signal_state(void)
     return process != NULL ? &process->signal : NULL;
 }
 
+bool user_process_signal_pending_effective(void)
+{
+    struct user_process *process = user_process_current();
+    uint64_t pending;
+
+    if (process == NULL)
+        return false;
+    pending = process->signal.pending & ~process->signal_mask;
+    for (uint32_t i = 0U; i < KS_NSIG; i++) {
+        uint64_t handler;
+        uint32_t signo;
+
+        if ((pending & (1ULL << i)) == 0U)
+            continue;
+        signo = i + 1U;
+        handler = process->signal.actions[i].handler;
+        if (handler == KS_SIG_IGN)
+            continue;
+        if (handler != KS_SIG_DFL)
+            return true;
+        switch (signo) {
+        case KS_SIGCHLD:
+        case KS_SIGCONT:
+        case KS_SIGURG:
+        case KS_SIGWINCH:
+        case KS_SIGTTIN:
+        case KS_SIGTTOU:
+        case KS_SIGTSTP:
+            continue;
+        default:
+            return true;
+        }
+    }
+    return false;
+}
+
 static void user_process_signal_deliver_one(struct user_process *target, int sig)
 {
     struct user_process *current = user_process_current();
