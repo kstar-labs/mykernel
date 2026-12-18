@@ -192,6 +192,37 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── RLIMIT_NOFILE test ──────────────────────────────────────────── */
+
+struct test_rlimit {
+    unsigned long cur;
+    unsigned long max;
+};
+
+static void run_rlimit_test(void)
+{
+    static const char path[] = "/hello";
+    static const char ok[] = "rlimit-nofile-ok\n";
+    static const char fail[] = "rlimit-nofile-failed\n";
+    struct test_rlimit limit;
+    long rc;
+
+    limit.cur = 3;
+    limit.max = 3;
+    rc = syscall2(160, 7, (long)&limit);
+    if (rc != 0) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    rc = syscall3(2, (long)path, 0, 0);
+    if (rc != -24) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+}
+
 /* ── TTY ioctl pgrp/session test ─────────────────────────────────── */
 
 static void run_ttyioctl_test(void)
@@ -479,6 +510,8 @@ int user_test_main(int argc, char **argv)
         run_self_exec_test();
     else if (argc > 1 && string_equal(argv[1], "ttyioctl"))
         run_ttyioctl_test();
+    else if (argc > 1 && string_equal(argv[1], "rlimit"))
+        run_rlimit_test();
     else if (argc > 1 && string_equal(argv[1], "self-ok"))
         run_self_ok();
     else
