@@ -8,6 +8,9 @@
 
 #define RAMFS_PATH_MAX 128
 #define RAMFS_MAX_PIPES 16U
+#define RAMFS_MAX_EVENTFDS 16U
+#define RAMFS_MAX_EPOLLS 8U
+#define RAMFS_MAX_EPOLL_ITEMS 16U
 #define RAMFS_PIPE_CAPACITY 4096U
 #define RAMFS_EROFS 30
 #define RAMFS_ENOENT 2
@@ -51,9 +54,29 @@ struct ramfs_pipe {
     bool used;
 };
 
+struct ramfs_eventfd {
+    uint64_t counter;
+    bool semaphore;
+    bool used;
+};
+
+struct ramfs_epoll_item {
+    int fd;
+    uint32_t events;
+    uint64_t data;
+};
+
+struct ramfs_epoll {
+    struct ramfs_epoll_item items[RAMFS_MAX_EPOLL_ITEMS];
+    uint32_t count;
+    bool used;
+};
+
 struct ramfs_ofd {
     const struct ramfs_node *node;
     struct ramfs_pipe *pipe;
+    struct ramfs_eventfd *eventfd;
+    struct ramfs_epoll *epoll;
     uint64_t offset;
     int flags;
     uint32_t refs;
@@ -83,6 +106,8 @@ static struct ramfs_fd g_boot_fds[RAMFS_MAX_FDS];
 static struct ramfs_fd *g_active_fds;
 static struct ramfs_ofd g_ofds[RAMFS_MAX_OFDS];
 static struct ramfs_pipe g_pipes[RAMFS_MAX_PIPES];
+static struct ramfs_eventfd g_eventfds[RAMFS_MAX_EVENTFDS];
+static struct ramfs_epoll g_epolls[RAMFS_MAX_EPOLLS];
 
 static struct ramfs_fd *ramfs_fds(void)
 {
@@ -130,6 +155,10 @@ static void ramfs_ofd_put(struct ramfs_ofd *ofd)
         if (ofd->pipe->readers == 0U && ofd->pipe->writers == 0U)
             ofd->pipe->used = false;
     }
+    if (ofd->eventfd != NULL)
+        ofd->eventfd->used = false;
+    if (ofd->epoll != NULL)
+        ofd->epoll->used = false;
     *ofd = (struct ramfs_ofd){ 0 };
 }
 
@@ -333,6 +362,21 @@ static void ramfs_console_write(const uint8_t *data, uint64_t len)
         kb_debug_putc((char)data[i]);
 }
 
+static void ramfs_u64_to_bytes(uint8_t *dst, uint64_t value)
+{
+    for (uint32_t i = 0U; i < 8U; i++)
+        dst[i] = (uint8_t)(value >> (i * 8U));
+}
+
+static uint64_t ramfs_bytes_to_u64(const uint8_t *src)
+{
+    uint64_t value = 0U;
+
+    for (uint32_t i = 0U; i < 8U; i++)
+        value |= (uint64_t)src[i] << (i * 8U);
+    return value;
+}
+
 void ramfs_fd_table_clear(struct ramfs_fd *fds)
 {
     if (fds == NULL)
@@ -519,6 +563,35 @@ int64_t ramfs_read(int fd, void *kbuf, uint64_t len)
         pipe->bytes -= n;
         return (int64_t)n;
     }
+    if (entry->eventfd != NULL) {
+        struct ramfs_eventfd *eventfd = entry->eventfd;
+        uint64_t value;
+
+        if (len < 8U)
+            return -RAMFS_EINVAL;
+        for (;;) {
+            if (eventfd->counter > 0U)
+                break;
+            if ((entry->flags & KS_O_NONBLOCK) != 0)
+                return -RAMFS_EAGAIN;
+            if (user_process_signal_pending_effective())
+                return -RAMFS_EINTR;
+            kt_sched_yield();
+        }
+        if (!eventfd->semaphore && eventfd->counter == ~(uint64_t)0)
+            return -RAMFS_EAGAIN;
+        if (eventfd->semaphore) {
+            value = 1U;
+            eventfd->counter -= 1U;
+        } else {
+            value = eventfd->counter;
+            eventfd->counter = 0U;
+        }
+        ramfs_u64_to_bytes((uint8_t *)kbuf, value);
+        return 8;
+    }
+    if (entry->epoll != NULL)
+        return -RAMFS_EINVAL;
     node = entry->node;
     if (node->type == RAMFS_DIR)
         return -RAMFS_EISDIR;
@@ -579,6 +652,29 @@ int64_t ramfs_write(int fd, const void *kbuf, uint64_t len)
         pipe->bytes += n;
         return (int64_t)n;
     }
+    if (entry->eventfd != NULL) {
+        struct ramfs_eventfd *eventfd = entry->eventfd;
+        uint64_t value;
+
+        if (len < 8U)
+            return -RAMFS_EINVAL;
+        value = ramfs_bytes_to_u64((const uint8_t *)kbuf);
+        if (value == ~(uint64_t)0)
+            return -RAMFS_EINVAL;
+        for (;;) {
+            if (~(uint64_t)0 - eventfd->counter >= value) {
+                eventfd->counter += value;
+                return 8;
+            }
+            if ((entry->flags & KS_O_NONBLOCK) != 0)
+                return -RAMFS_EAGAIN;
+            if (user_process_signal_pending_effective())
+                return -RAMFS_EINTR;
+            kt_sched_yield();
+        }
+    }
+    if (entry->epoll != NULL)
+        return -RAMFS_EINVAL;
     if (entry->node->type != RAMFS_CHAR)
         return -RAMFS_EROFS;
     if (entry->node->ino != 11U)
@@ -593,7 +689,8 @@ int64_t ramfs_lseek(int fd, int64_t offset, int whence)
 
     if (entry == NULL)
         return -RAMFS_EBADF;
-    if (entry->pipe != NULL || entry->node->type == RAMFS_CHAR)
+    if (entry->pipe != NULL || entry->eventfd != NULL ||
+        entry->epoll != NULL || entry->node->type == RAMFS_CHAR)
         return -RAMFS_ESPIPE;
     if (whence == 0)
         base = 0;
@@ -637,6 +734,14 @@ int64_t ramfs_fstat(int fd, struct ks_host_stat *out)
         for (size_t i = 0U; i < sizeof(*out); i++)
             ((uint8_t *)out)[i] = 0U;
         out->mode = KS_S_IFIFO | 0666U;
+        out->nlink = 1U;
+        out->blksize = 4096;
+        return 0;
+    }
+    if (entry->eventfd != NULL || entry->epoll != NULL) {
+        for (size_t i = 0U; i < sizeof(*out); i++)
+            ((uint8_t *)out)[i] = 0U;
+        out->mode = KS_S_IFREG | 0600U;
         out->nlink = 1U;
         out->blksize = 4096;
         return 0;
@@ -757,6 +862,17 @@ static uint16_t ramfs_poll_revents(const struct ramfs_ofd *entry,
         }
         return revents;
     }
+    if (entry->eventfd != NULL) {
+        if (entry->eventfd->counter > 0U &&
+            (events & KS_POLLIN) != 0U)
+            revents |= KS_POLLIN;
+        if (entry->eventfd->counter < ~(uint64_t)0 &&
+            (events & KS_POLLOUT) != 0U)
+            revents |= KS_POLLOUT;
+        return revents;
+    }
+    if (entry->epoll != NULL)
+        return 0U;
     if (entry->node->type == RAMFS_FILE) {
         if ((events & KS_POLLIN) != 0U)
             revents |= KS_POLLIN;
@@ -958,7 +1074,8 @@ int64_t ramfs_ioctl(int fd, uint32_t request, void *kbuf, uint64_t len)
 
     if (entry == NULL)
         return -RAMFS_EBADF;
-    if (entry->pipe != NULL || entry->node->type != RAMFS_CHAR)
+    if (entry->pipe != NULL || entry->eventfd != NULL ||
+        entry->epoll != NULL || entry->node->type != RAMFS_CHAR)
         return -25; /* ENOTTY */
     if (request == KS_TCGETS) {
         struct ks_host_termios *term = (struct ks_host_termios *)kbuf;
@@ -1225,4 +1342,183 @@ int64_t ramfs_symlinkat(const char *target, int newdirfd,
     (void)newdirfd;
     (void)linkpath;
     return -RAMFS_EROFS;
+}
+
+static struct ramfs_eventfd *ramfs_eventfd_alloc(void)
+{
+    for (uint32_t i = 0U; i < RAMFS_MAX_EVENTFDS; i++) {
+        if (g_eventfds[i].used)
+            continue;
+        g_eventfds[i] = (struct ramfs_eventfd){ 0 };
+        g_eventfds[i].used = true;
+        return &g_eventfds[i];
+    }
+    return NULL;
+}
+
+static struct ramfs_epoll *ramfs_epoll_alloc(void)
+{
+    for (uint32_t i = 0U; i < RAMFS_MAX_EPOLLS; i++) {
+        if (g_epolls[i].used)
+            continue;
+        g_epolls[i] = (struct ramfs_epoll){ 0 };
+        g_epolls[i].used = true;
+        return &g_epolls[i];
+    }
+    return NULL;
+}
+
+int64_t ramfs_eventfd2(uint32_t initval, int flags)
+{
+    struct ramfs_eventfd *eventfd;
+    struct ramfs_ofd *ofd;
+    int fd;
+
+    if ((flags & ~(KS_EFD_SEMAPHORE | KS_EFD_NONBLOCK |
+                   KS_EFD_CLOEXEC)) != 0)
+        return -RAMFS_EINVAL;
+    eventfd = ramfs_eventfd_alloc();
+    if (eventfd == NULL)
+        return -24; /* EMFILE */
+    ofd = ramfs_ofd_alloc(NULL, KS_O_RDWR |
+                                   ((flags & KS_EFD_NONBLOCK) != 0
+                                        ? KS_O_NONBLOCK
+                                        : 0));
+    if (ofd == NULL) {
+        eventfd->used = false;
+        return -23; /* ENFILE */
+    }
+    eventfd->counter = initval;
+    eventfd->semaphore = (flags & KS_EFD_SEMAPHORE) != 0;
+    ofd->eventfd = eventfd;
+    fd = ramfs_fd_alloc(ofd, (flags & KS_EFD_CLOEXEC) != 0);
+    if (fd < 0) {
+        ramfs_ofd_put(ofd);
+        return fd;
+    }
+    return fd;
+}
+
+int64_t ramfs_epoll_create1(int flags)
+{
+    struct ramfs_epoll *epoll;
+    struct ramfs_ofd *ofd;
+    int fd;
+
+    if ((flags & ~KS_EPOLL_CLOEXEC) != 0)
+        return -RAMFS_EINVAL;
+    epoll = ramfs_epoll_alloc();
+    if (epoll == NULL)
+        return -24; /* EMFILE */
+    ofd = ramfs_ofd_alloc(NULL, KS_O_RDWR);
+    if (ofd == NULL) {
+        epoll->used = false;
+        return -23; /* ENFILE */
+    }
+    ofd->epoll = epoll;
+    fd = ramfs_fd_alloc(ofd, (flags & KS_EPOLL_CLOEXEC) != 0);
+    if (fd < 0) {
+        ramfs_ofd_put(ofd);
+        return fd;
+    }
+    return fd;
+}
+
+int64_t ramfs_epoll_ctl(int epfd, int op, int fd, uint32_t events,
+                        uint64_t data)
+{
+    struct ramfs_ofd *ep_ofd = ramfs_get_ofd(epfd);
+    struct ramfs_epoll *epoll;
+    uint32_t i;
+
+    if (ep_ofd == NULL || ep_ofd->epoll == NULL)
+        return -RAMFS_EBADF;
+    if (fd == epfd)
+        return -RAMFS_EINVAL;
+    if (ramfs_get_ofd(fd) == NULL)
+        return -RAMFS_EBADF;
+    epoll = ep_ofd->epoll;
+    if (op == KS_EPOLL_CTL_ADD) {
+        for (i = 0U; i < epoll->count; i++) {
+            if (epoll->items[i].fd == fd)
+                return -17; /* EEXIST */
+        }
+        if (epoll->count >= RAMFS_MAX_EPOLL_ITEMS)
+            return -12; /* ENOMEM */
+        epoll->items[epoll->count].fd = fd;
+        epoll->items[epoll->count].events = events;
+        epoll->items[epoll->count].data = data;
+        epoll->count++;
+        return 0;
+    }
+    if (op == KS_EPOLL_CTL_DEL) {
+        for (i = 0U; i < epoll->count; i++) {
+            if (epoll->items[i].fd != fd)
+                continue;
+            epoll->items[i] = epoll->items[epoll->count - 1U];
+            epoll->count--;
+            return 0;
+        }
+        return -2; /* ENOENT */
+    }
+    if (op == KS_EPOLL_CTL_MOD) {
+        for (i = 0U; i < epoll->count; i++) {
+            if (epoll->items[i].fd != fd)
+                continue;
+            epoll->items[i].events = events;
+            epoll->items[i].data = data;
+            return 0;
+        }
+        return -2; /* ENOENT */
+    }
+    return -RAMFS_EINVAL;
+}
+
+int64_t ramfs_epoll_pwait(int epfd, struct ks_host_epoll_event *events,
+                          int maxevents, int timeout_ms)
+{
+    struct ramfs_ofd *ep_ofd = ramfs_get_ofd(epfd);
+    uint64_t deadline_ns = 0U;
+    uint32_t limit;
+
+    if (events == NULL || maxevents <= 0)
+        return -RAMFS_EINVAL;
+    if (ep_ofd == NULL || ep_ofd->epoll == NULL)
+        return -RAMFS_EBADF;
+    limit = (uint32_t)maxevents;
+    if (limit > RAMFS_MAX_EPOLL_ITEMS)
+        limit = RAMFS_MAX_EPOLL_ITEMS;
+    if (timeout_ms > 0)
+        deadline_ns = kt_time_now_ns() +
+                      (uint64_t)timeout_ms * 1000000ULL;
+    for (;;) {
+        struct ramfs_epoll *epoll = ep_ofd->epoll;
+        uint32_t ready = 0U;
+
+        if (user_process_signal_pending_effective())
+            return -RAMFS_EINTR;
+        for (uint32_t i = 0U; i < epoll->count && ready < limit; i++) {
+            struct ramfs_ofd *target = ramfs_get_ofd(epoll->items[i].fd);
+            uint16_t revents;
+
+            if (target == NULL)
+                continue;
+            revents = ramfs_poll_revents(target,
+                                         (uint16_t)epoll->items[i].events);
+            revents &= (uint16_t)(epoll->items[i].events |
+                                  KS_POLLERR | KS_POLLHUP);
+            if (revents == 0U)
+                continue;
+            events[ready].events = revents;
+            events[ready].data = epoll->items[i].data;
+            ready++;
+        }
+        if (ready > 0U)
+            return (int64_t)ready;
+        if (timeout_ms == 0)
+            return 0;
+        if (timeout_ms > 0 && kt_time_now_ns() >= deadline_ns)
+            return 0;
+        kt_sched_yield();
+    }
 }
