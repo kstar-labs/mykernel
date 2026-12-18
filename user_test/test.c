@@ -206,10 +206,17 @@ static void run_mm_test(void)
     unsigned long file_page;
     unsigned long moved;
     unsigned long shrunk;
+    unsigned long info[16];
     unsigned char *mem;
     unsigned char *file_mem;
     int fd;
 
+    for (int i = 0; i < 16; i++)
+        info[i] = 0U;
+    if (syscall1(99, (long)info) != 0) /* sysinfo */
+        goto fail;
+    if (info[4] == 0U) /* totalram */
+        goto fail;
     brk0 = (unsigned long)syscall1(12, 0);
     if (brk0 == 0)
         goto fail;
