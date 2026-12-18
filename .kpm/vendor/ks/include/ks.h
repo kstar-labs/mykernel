@@ -940,6 +940,11 @@ struct ks_host_statfs {
     int64_t f_spare[4];
 };
 
+/* mount(2) flags used by the host-backed mount interface. */
+#define KS_MS_RDONLY   0x0001ULL
+#define KS_MS_SILENT   0x8000ULL
+#define KS_MS_MGC_VAL  0xC0ED0000ULL
+
 struct ks_host_file_ops {
     /* Path/fd calls. Return fd/bytes/length or negative Linux errno. */
     int64_t (*openat)(int dirfd, const char *path, int flags, int mode);
@@ -1013,6 +1018,13 @@ struct ks_host_file_ops {
                       const char *newpath, int flags);
     int64_t (*symlinkat)(const char *target, int newdirfd,
                          const char *linkpath);
+
+    /* mount(2)/umount2(2). Paths and fstype are kernel strings; fstype may
+       be NULL. flags are the raw Linux mount flags. The data argument is
+       intentionally not passed because native mount(2) ignores it. */
+    int64_t (*mount)(const char *source, const char *target,
+                     const char *fstype, uint64_t flags);
+    int64_t (*umount2)(const char *target, int flags);
 };
 
 void ks_set_file_ops(const struct ks_host_file_ops *ops);
@@ -9139,14 +9151,44 @@ void utimensat_handler(uint64_t regs[6], task_t *current)
 
 void mount_handler(uint64_t regs[6], task_t *current)
 {
+    char source[HOSTFS_PATH_MAX];
+    char target[HOSTFS_PATH_MAX];
+    char fstype[32];
+    const char *type = NULL;
+
     (void)current;
-    hostfs_enosys(regs);
+    if (g_file_ops == NULL || g_file_ops->mount == NULL) {
+        hostfs_enosys(regs);
+        return;
+    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[0],
+                               source);
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[1],
+                               target);
+    if (regs[2] != 0U) {
+        if (copy_string_from_user((const char *)(uintptr_t)regs[2],
+                                  fstype, (int)sizeof(fstype)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        type = fstype;
+    }
+    regs[0] = (uint64_t)g_file_ops->mount(source, target, type, regs[3]);
 }
 
 void umount2_handler(uint64_t regs[6], task_t *current)
 {
+    char target[HOSTFS_PATH_MAX];
+
     (void)current;
-    hostfs_enosys(regs);
+    if (g_file_ops == NULL || g_file_ops->umount2 == NULL) {
+        hostfs_enosys(regs);
+        return;
+    }
+    HOSTFS_COPY_PATH_OR_RETURN(regs, (const char *)(uintptr_t)regs[0],
+                               target);
+    regs[0] = (uint64_t)g_file_ops->umount2(target,
+                                            (int)(int32_t)regs[1]);
 }
 
 #endif /* KS_ENABLE_FS && !KS_ENABLE_NATIVE_FS */
