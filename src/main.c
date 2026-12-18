@@ -1,6 +1,7 @@
 #include "kb.h"
 #include "memory.h"
 #include "kt_demo.h"
+#include "tss.h"
 #include "user_space.h"
 
 /* Keep file-backed .data non-empty for QEMU's Multiboot loader. */
@@ -21,6 +22,8 @@ void kb_payload_entry(const struct kb_boot_info *boot)
     memory_init(boot);
     kb_debug_puts("mykernel: memory init complete\n");
     user_space_init();
+    tss_init();
+    tss_set_rsp0((uintptr_t)kb_x86_64_boot_stack_top);
     mykernel_kt_start(boot);
     kb_debug_puts("mykernel: unexpected kt return\n");
     kb_system_poweroff();
