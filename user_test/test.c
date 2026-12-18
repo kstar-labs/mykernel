@@ -192,10 +192,47 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── fork-open-file-description sharing test ─────────────────────── */
+
+static void run_ofd_test(void)
+{
+    static const char path[] = "/hello";
+    static const char ok[] = "ofd-shared-ok\n";
+    static const char fail[] = "ofd-shared-failed\n";
+    char c = 0;
+    int status = 0;
+    long fd = syscall3(2, (long)path, 0, 0);
+    long pid;
+
+    if (fd < 0) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    pid = syscall0(57);
+    if (pid == 0) {
+        if (syscall3(0, fd, (long)&c, 1) != 1)
+            exit_now(1);
+        exit_now(0);
+    }
+    if (pid < 0) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    (void)syscall4(61, pid, (long)&status, 0, 0);
+    if (syscall3(0, fd, (long)&c, 1) == 1 && c == 'e') {
+        write_text(ok, sizeof(ok) - 1U);
+        exit_now(0);
+    }
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
 int user_test_main(int argc, char **argv)
 {
     if (argc > 1 && string_equal(argv[1], "sleep"))
         run_sleep_test();
+    else if (argc > 1 && string_equal(argv[1], "ofd"))
+        run_ofd_test();
     else
         run_pdeath_test();
     return 0;
