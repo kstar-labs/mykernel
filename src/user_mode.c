@@ -4,6 +4,7 @@
 #include "idt.h"
 #include "kb.h"
 #include "kt.h"
+#include "syscall.h"
 #include "tss.h"
 #include "user_space.h"
 
@@ -28,6 +29,8 @@ void mykernel_enter_ring3_test(void)
 
     mykernel_idt_user_gate(0x80U);
     user_space_prepare_ring3_test();
+    mykernel_syscall_init();
+    g_syscall_kernel_rsp = cpu->current->stack_high;
     tss_set_rsp0((uintptr_t)cpu->current->stack_high);
 
     __asm__ volatile("cli" : : : "memory");

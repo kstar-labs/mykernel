@@ -122,6 +122,8 @@ void trap_dispatch(struct trap_frame *frame)
         kb_debug_hex64(frame->rsp);
         kb_debug_puts(" ss=");
         kb_debug_hex64(frame->ss);
+        kb_debug_puts(" rax=");
+        kb_debug_hex64(frame->rax);
         kb_debug_puts("\n");
         if ((frame->cs & 3U) != 3U)
             kb_debug_puts("user: trap did not come from CPL3\n");

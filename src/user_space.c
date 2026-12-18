@@ -175,9 +175,17 @@ void user_space_prepare_ring3_test(void)
         kb_system_poweroff();
     }
     code = (volatile uint8_t *)(uintptr_t)km_host_phys_to_virt(g_user_test_pa);
-    code[0] = 0xCDU; /* int $0x80 */
-    code[1] = 0x80U;
-    code[2] = 0xEBU; /* jmp . */
-    code[3] = 0xFEU;
+    /* mov $0x1234, %eax; syscall; int $0x80; jmp . */
+    code[0] = 0xB8U;
+    code[1] = 0x34U;
+    code[2] = 0x12U;
+    code[3] = 0x00U;
+    code[4] = 0x00U;
+    code[5] = 0x0FU;
+    code[6] = 0x05U;
+    code[7] = 0xCDU;
+    code[8] = 0x80U;
+    code[9] = 0xEBU;
+    code[10] = 0xFEU;
     __asm__ volatile("mfence" : : : "memory");
 }
