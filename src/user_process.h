@@ -51,6 +51,10 @@ uint64_t user_process_current_fs_base(void);
 int user_process_set_fs_base(uint64_t base);
 const char *user_process_current_cwd(void);
 int user_process_chdir(const char *path);
+uint64_t user_process_brk_current(void);
+void user_process_set_brk_current(uint64_t value);
+uint64_t user_process_map_next(void);
+void user_process_set_map_next(uint64_t value);
 
 /* Process termination; invoked from the ks exit_current host op. */
 void user_process_exit(int status);

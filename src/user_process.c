@@ -14,6 +14,7 @@
 #include "syscall.h"
 #include "tss.h"
 #include "user_loader.h"
+#include "user_memory.h"
 #include "user_stack.h"
 #include "user_space.h"
 
@@ -31,6 +32,8 @@ extern char busybox_elf_end[];
 struct user_process {
     struct km_pgtable table;
     uint64_t fs_base;
+    uint64_t brk_current;
+    uint64_t map_next;
     char cwd[USER_CWD_MAX];
     uint32_t pid;
     uint32_t ppid;
@@ -116,6 +119,36 @@ int user_process_chdir(const char *path)
         }
     }
     return -ENAMETOOLONG;
+}
+
+uint64_t user_process_brk_current(void)
+{
+    struct user_process *process = user_process_current();
+
+    return process != NULL ? process->brk_current : USER_BRK_BASE;
+}
+
+void user_process_set_brk_current(uint64_t value)
+{
+    struct user_process *process = user_process_current();
+
+    if (process != NULL)
+        process->brk_current = value;
+}
+
+uint64_t user_process_map_next(void)
+{
+    struct user_process *process = user_process_current();
+
+    return process != NULL ? process->map_next : USER_MAP_BASE;
+}
+
+void user_process_set_map_next(uint64_t value)
+{
+    struct user_process *process = user_process_current();
+
+    if (process != NULL)
+        process->map_next = value;
 }
 
 static struct user_ext *user_ext_of_task(const struct kt_task *task)
@@ -208,6 +241,8 @@ int user_process_run_init(void)
 
     user_space_get_table(&process->table);
     process->fs_base = 0U;
+    process->brk_current = USER_BRK_BASE;
+    process->map_next = USER_MAP_BASE;
     process->cwd[0] = '/';
     process->cwd[1] = '\0';
     process->pid = 0U;
@@ -347,6 +382,8 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     child->signal.blocked = child->signal_mask;
     child->signal.saved_blocked = 0U;
     child->fs_base = (flags & CLONE_SETTLS) != 0U ? tls : parent->fs_base;
+    child->brk_current = parent->brk_current;
+    child->map_next = parent->map_next;
     for (uint32_t i = 0U; i < parent->ngroups; i++)
         child->groups[i] = parent->groups[i];
     for (uint32_t i = 0U; i < USER_CWD_MAX; i++) {
@@ -546,6 +583,8 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
     current->image_size = image_size;
     ramfs_fd_table_close_cloexec(current->fds);
     current->fs_base = 0U;
+    current->brk_current = USER_BRK_BASE;
+    current->map_next = USER_MAP_BASE;
     current->policy.robust_list = 0U;
     current->exit_signal = 0;
     {

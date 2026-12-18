@@ -228,6 +228,31 @@ bool user_space_unmap_page(uint64_t va)
     return mykernel_free_pages(pa, 1U);
 }
 
+uint64_t user_space_paddr(uint64_t va)
+{
+    struct km_pgtable_walk_result walk;
+
+    if (!user_lookup(va, false, &walk) || walk.leaf_size != KM_PAGE_SIZE)
+        return 0U;
+    return walk.leaf_pa + (va - walk.va_base);
+}
+
+bool user_space_reprotect_page(uint64_t va, bool read, bool write,
+                               bool execute)
+{
+    struct km_pgtable_walk_result walk;
+    struct km_pte_attrs attrs;
+
+    if (!user_lookup(va, false, &walk) || walk.leaf_size != KM_PAGE_SIZE)
+        return false;
+    attrs = walk.attrs;
+    attrs.read = read;
+    attrs.write = write;
+    attrs.execute = execute;
+    return km_pgtable_update_page(&g_user_table, &g_user_page_ops, va,
+                                  walk.leaf_pa, &attrs) == KM_OK;
+}
+
 bool user_space_clone(struct km_pgtable *child)
 {
     uint64_t *parent_root;

@@ -20,6 +20,9 @@ uint64_t user_space_root_pa(void);
 uint64_t user_space_stack_top(void);
 uint64_t user_space_alloc_map_page(uint64_t va, bool write, bool execute);
 bool user_space_unmap_page(uint64_t va);
+uint64_t user_space_paddr(uint64_t va);
+bool user_space_reprotect_page(uint64_t va, bool read, bool write,
+                               bool execute);
 bool user_space_copy_from_user(void *dst, const void *src, size_t len);
 bool user_space_copy_to_user(void *dst, const void *src, size_t len);
 bool user_space_range_accessible(const void *ptr, size_t len);

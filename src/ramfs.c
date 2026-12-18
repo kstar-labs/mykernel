@@ -640,6 +640,21 @@ int ramfs_get_file(const char *path, const uint8_t **data, uint64_t *size)
     return ramfs_get_file_at(KS_AT_FDCWD, path, data, size);
 }
 
+int ramfs_fd_file_data(int fd, const uint8_t **data, uint64_t *size)
+{
+    struct ramfs_ofd *entry = ramfs_get_ofd(fd);
+
+    if (entry == NULL)
+        return -RAMFS_EBADF;
+    if (entry->node == NULL || entry->node->type != RAMFS_FILE)
+        return -RAMFS_EACCES;
+    if (data != NULL)
+        *data = entry->node->data;
+    if (size != NULL)
+        *size = entry->node->size;
+    return 0;
+}
+
 void ramfs_init(void)
 {
     ramfs_fd_table_init(g_boot_fds);
