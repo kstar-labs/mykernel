@@ -11,6 +11,7 @@
 #define TRAP_VECTOR_TIMER 0x20U
 #define TRAP_VECTOR_RESCHED 0xF1U
 #define TRAP_VECTOR_SPURIOUS 0xFFU
+#define TRAP_VECTOR_USER_TEST 0x80U
 
 struct idt_gate {
     uint16_t offset_low;
@@ -62,6 +63,15 @@ void mykernel_idt_load(void)
     __asm__ volatile("lidt %0" : : "m"(g_idtr) : "memory");
 }
 
+void mykernel_idt_user_gate(uint32_t vector)
+{
+    if (vector >= 256U) {
+        kb_debug_puts("idt: invalid user gate vector\n");
+        kb_system_poweroff();
+    }
+    g_idt[vector].type_attr = (uint8_t)(IDT_INTERRUPT_GATE | 0x60U);
+}
+
 void mykernel_idt_init(void)
 {
     for (uint32_t vector = 0U; vector < 256U; vector++)
@@ -103,6 +113,19 @@ void trap_dispatch(struct trap_frame *frame)
         mykernel_lapic_eoi();
     } else if (vector == TRAP_VECTOR_SPURIOUS) {
         /* Spurious APIC interrupts must not be acknowledged. */
+    } else if (vector == TRAP_VECTOR_USER_TEST) {
+        kb_debug_puts("\nuser: ring3 trap 0x80 cs=");
+        kb_debug_hex64(frame->cs);
+        kb_debug_puts(" rip=");
+        kb_debug_hex64(frame->rip);
+        kb_debug_puts(" rsp=");
+        kb_debug_hex64(frame->rsp);
+        kb_debug_puts(" ss=");
+        kb_debug_hex64(frame->ss);
+        kb_debug_puts("\n");
+        if ((frame->cs & 3U) != 3U)
+            kb_debug_puts("user: trap did not come from CPL3\n");
+        kb_system_poweroff();
     } else {
         kb_debug_puts("\nTRAP fatal vector=");
         kb_debug_hex64(vector);

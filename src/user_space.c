@@ -21,6 +21,7 @@
 
 static struct km_pgtable g_user_table;
 static bool g_user_ready;
+static uint64_t g_user_test_pa;
 
 static km_status_t user_table_alloc(void *ctx, size_t bytes, size_t align,
                                     uint64_t *out_pa)
@@ -155,6 +156,28 @@ void user_space_init(void)
      * extend it; keeping it here lets this commit verify the page-table root
      * without any CR3 switch.
      */
+    g_user_test_pa = test_pa;
     g_user_ready = true;
     kb_debug_puts("user: page-table root ready\n");
+}
+
+uint64_t user_space_root_pa(void)
+{
+    return g_user_table.root_pa;
+}
+
+void user_space_prepare_ring3_test(void)
+{
+    volatile uint8_t *code;
+
+    if (!g_user_ready || g_user_test_pa == 0U) {
+        kb_debug_puts("user: ring3 test page not ready\n");
+        kb_system_poweroff();
+    }
+    code = (volatile uint8_t *)(uintptr_t)km_host_phys_to_virt(g_user_test_pa);
+    code[0] = 0xCDU; /* int $0x80 */
+    code[1] = 0x80U;
+    code[2] = 0xEBU; /* jmp . */
+    code[3] = 0xFEU;
+    __asm__ volatile("mfence" : : : "memory");
 }

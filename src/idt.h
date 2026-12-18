@@ -30,6 +30,7 @@ struct trap_frame {
 
 void mykernel_idt_init(void);
 void mykernel_idt_load(void);
+void mykernel_idt_user_gate(uint32_t vector);
 bool mykernel_in_irq_context(void);
 
 #endif /* MYKERNEL_IDT_H */
