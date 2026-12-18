@@ -7,6 +7,22 @@
 #define BACKTRACE_MIN_ADDR   0x100000ULL
 #define BACKTRACE_MAX_ADDR   (1ULL << 30)
 
+extern char __kb_vma_offset[];
+
+static bool backtrace_addr_ok(uint64_t addr)
+{
+    uint64_t offset = (uint64_t)(uintptr_t)__kb_vma_offset;
+
+    if ((addr & 7ULL) != 0U)
+        return false;
+    if (addr >= BACKTRACE_MIN_ADDR && addr < BACKTRACE_MAX_ADDR)
+        return true;
+    if (offset != 0U && addr >= offset + BACKTRACE_MIN_ADDR &&
+        addr < offset + BACKTRACE_MAX_ADDR)
+        return true;
+    return false;
+}
+
 void mykernel_backtrace(uint64_t rbp, uint64_t rip)
 {
     uint64_t fp = rbp;
@@ -20,8 +36,7 @@ void mykernel_backtrace(uint64_t rbp, uint64_t rip)
 
         if (fp == 0U)
             break;
-        if ((fp & 7ULL) != 0U || fp < BACKTRACE_MIN_ADDR ||
-            fp >= BACKTRACE_MAX_ADDR || fp > BACKTRACE_MAX_ADDR - 16U)
+        if (!backtrace_addr_ok(fp) || fp > ~(uint64_t)0 - 16U)
             break;
         next = *(volatile uint64_t *)(uintptr_t)fp;
         ret = *(volatile uint64_t *)(uintptr_t)(fp + 8U);

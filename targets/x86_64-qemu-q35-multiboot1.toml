@@ -9,6 +9,8 @@ boot = "multiboot1"
 
 [config]
 SMP = "4"
+KB_LOAD_BASE = "0x200000"
+KB_VMA_OFFSET = "0xffff800000000000"
 
 [toolchain]
 cc = "cc"
@@ -21,7 +23,7 @@ cflags = [
   "-std=gnu11", "-O2", "-g", "-Wall", "-Wextra", "-Werror",
   "-ffreestanding", "-fno-builtin", "-fno-tree-loop-distribute-patterns",
   "-fno-stack-protector", "-fno-stack-clash-protection", "-fno-common",
-  "-fno-pic", "-fno-pie", "-mcmodel=small", "-mno-red-zone",
+  "-fno-pic", "-fno-pie", "-mcmodel=large", "-mno-red-zone",
   "-mno-mmx", "-mno-sse", "-mno-sse2", "-mno-80387",
   "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-nostdinc",
   "-fno-omit-frame-pointer",
@@ -44,8 +46,8 @@ ldflags = [
   "-nostdlib", "-nostartfiles", "-nodefaultlibs", "-no-pie",
   "-Wl,-z,max-page-size=0x1000", "-Wl,--build-id=none",
   "-Wl,--no-warn-rwx-segments",
-  "-Wl,--defsym=KB_LOAD_BASE=0x200000",
-  "-Wl,--defsym=KB_VMA_OFFSET=0",
+  "-Wl,--defsym=KB_LOAD_BASE=$(KB_LOAD_BASE)",
+  "-Wl,--defsym=KB_VMA_OFFSET=$(KB_VMA_OFFSET)",
 ]
 linker_script = "linker/x86_64-qemu-q35-multiboot1.ld"
 output = "build/hello.bin"
