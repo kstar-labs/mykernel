@@ -53,6 +53,7 @@ static struct ramfs_node g_nodes[] = {
     { "/bin/echo", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 8U },
     { "/dev/console", RAMFS_CHAR, NULL, 0U, 9U },
     { "/bin/ls", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 10U },
+    { "/dev/null", RAMFS_CHAR, NULL, 0U, 11U },
 };
 
 static struct ramfs_fd g_fds[RAMFS_MAX_FDS];
@@ -190,7 +191,7 @@ int64_t ramfs_read(int fd, void *kbuf, uint64_t len)
     if (node->type == RAMFS_DIR)
         return -RAMFS_EISDIR;
     if (node->type == RAMFS_CHAR) {
-        if (len == 0U)
+        if (node->ino == 11U || len == 0U)
             return 0;
         dst[0] = mykernel_serial_getc();
         return 1;
@@ -215,7 +216,8 @@ int64_t ramfs_write(int fd, const void *kbuf, uint64_t len)
         return -RAMFS_EBADF;
     if (entry->node->type != RAMFS_CHAR)
         return -RAMFS_EROFS;
-    ramfs_console_write(src, len);
+    if (entry->node->ino != 11U)
+        ramfs_console_write(src, len);
     return (int64_t)len;
 }
 
@@ -382,6 +384,7 @@ static const struct ramfs_dirent_desc dev_entries[] = {
     { ".", KS_DT_DIR, 3U },
     { "..", KS_DT_DIR, 1U },
     { "console", KS_DT_CHR, 9U },
+    { "null", KS_DT_CHR, 11U },
 };
 
 static const struct ramfs_dirent_desc *ramfs_dir_table(
