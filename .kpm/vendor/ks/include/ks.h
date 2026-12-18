@@ -7545,6 +7545,10 @@ void fstat_handler(uint64_t regs[6], task_t *current)
     int64_t rc;
 
     (void)current;
+    if (regs[1] == 0U) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
     if (g_file_ops == NULL || g_file_ops->fstat == NULL) {
         hostfs_enosys(regs);
         return;
@@ -7568,6 +7572,10 @@ void newfstatat_handler(uint64_t regs[6], task_t *current)
     int64_t rc;
 
     (void)current;
+    if (regs[2] == 0U) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
     if (g_file_ops == NULL || g_file_ops->newfstatat == NULL) {
         hostfs_enosys(regs);
         return;
@@ -7576,8 +7584,16 @@ void newfstatat_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EFAULT;
         return;
     }
-    rc = g_file_ops->newfstatat((int)(int32_t)regs[0], path, &hs,
-                                (int)(int32_t)regs[3]);
+    if (path[0] == '\0') {
+        if (g_file_ops->fstat == NULL) {
+            hostfs_enosys(regs);
+            return;
+        }
+        rc = g_file_ops->fstat((int)(int32_t)regs[0], &hs);
+    } else {
+        rc = g_file_ops->newfstatat((int)(int32_t)regs[0], path, &hs,
+                                    (int)(int32_t)regs[3]);
+    }
     if (rc < 0) {
         regs[0] = (uint64_t)rc;
         return;
@@ -7823,13 +7839,45 @@ void hostfs_mkdirat_handler(uint64_t regs[6], task_t *current)
 
 void hostfs_ftruncate_handler(uint64_t regs[6], task_t *current)
 {
+    int fd = (int)(int32_t)regs[0];
+    int64_t length = (int64_t)regs[1];
+    int64_t rc;
+
     (void)current;
     if (g_file_ops == NULL || g_file_ops->ftruncate == NULL) {
         hostfs_enosys(regs);
         return;
     }
-    regs[0] = (uint64_t)g_file_ops->ftruncate((int)(int32_t)regs[0],
-                                              (int64_t)regs[1]);
+    if (g_file_ops->fstat != NULL) {
+        struct ks_host_stat st;
+
+        rc = g_file_ops->fstat(fd, &st);
+        if (rc < 0) {
+            regs[0] = (uint64_t)rc;
+            return;
+        }
+        if ((st.mode & KS_S_IFMT) != KS_S_IFREG) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+    }
+    if (length < 0) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
+    if (g_file_ops->fcntl != NULL) {
+        int64_t flags = g_file_ops->fcntl(fd, KS_F_GETFL, 0);
+
+        if (flags < 0 && flags != -ENOSYS) {
+            regs[0] = (uint64_t)flags;
+            return;
+        }
+        if (flags >= 0 && ((int)flags & KS_O_ACCMODE) == KS_O_RDONLY) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+    }
+    regs[0] = (uint64_t)g_file_ops->ftruncate(fd, length);
 }
 
 void hostfs_fsync_handler(uint64_t regs[6], uint64_t syscall_num)
@@ -8094,7 +8142,7 @@ void getdents64_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    if (count == 0U) {
+    if (count < 32U) {
         regs[0] = (uint64_t)(int64_t)-EINVAL;
         return;
     }
