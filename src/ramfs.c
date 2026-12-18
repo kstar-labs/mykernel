@@ -52,6 +52,7 @@ static struct ramfs_node g_nodes[] = {
     { "/bin/cat", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 7U },
     { "/bin/echo", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 8U },
     { "/dev/console", RAMFS_CHAR, NULL, 0U, 9U },
+    { "/bin/ls", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 10U },
 };
 
 static struct ramfs_fd g_fds[RAMFS_MAX_FDS];
@@ -130,6 +131,7 @@ void ramfs_init(void)
     g_fds[2].flags = KS_O_WRONLY;
     for (size_t i = 4U; i <= 7U; i++)
         g_nodes[i].size = (uint64_t)(busybox_elf_end - busybox_elf_start);
+    g_nodes[9].size = (uint64_t)(busybox_elf_end - busybox_elf_start);
 }
 
 int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode)
@@ -341,6 +343,103 @@ int64_t ramfs_poll(struct ks_host_pollfd *fds, uint32_t nfds, int timeout_ms)
             ready++;
     }
     return ready;
+}
+
+static bool strcmp_p(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+struct ramfs_dirent_desc {
+    const char *name;
+    uint8_t type;
+    uint64_t ino;
+};
+
+static const struct ramfs_dirent_desc root_entries[] = {
+    { ".", KS_DT_DIR, 1U },
+    { "..", KS_DT_DIR, 1U },
+    { "bin", KS_DT_DIR, 2U },
+    { "dev", KS_DT_DIR, 3U },
+    { "hello", KS_DT_REG, 4U },
+};
+static const struct ramfs_dirent_desc bin_entries[] = {
+    { ".", KS_DT_DIR, 2U },
+    { "..", KS_DT_DIR, 1U },
+    { "busybox", KS_DT_REG, 5U },
+    { "sh", KS_DT_REG, 6U },
+    { "cat", KS_DT_REG, 7U },
+    { "echo", KS_DT_REG, 8U },
+    { "ls", KS_DT_REG, 10U },
+};
+static const struct ramfs_dirent_desc dev_entries[] = {
+    { ".", KS_DT_DIR, 3U },
+    { "..", KS_DT_DIR, 1U },
+    { "console", KS_DT_CHR, 9U },
+};
+
+static const struct ramfs_dirent_desc *ramfs_dir_table(
+    const struct ramfs_node *node, size_t *count)
+{
+    if (strcmp_p(node->path, "/")) {
+        *count = sizeof(root_entries) / sizeof(root_entries[0]);
+        return root_entries;
+    }
+    if (strcmp_p(node->path, "/bin")) {
+        *count = sizeof(bin_entries) / sizeof(bin_entries[0]);
+        return bin_entries;
+    }
+    if (strcmp_p(node->path, "/dev")) {
+        *count = sizeof(dev_entries) / sizeof(dev_entries[0]);
+        return dev_entries;
+    }
+    *count = 0U;
+    return NULL;
+}
+
+int64_t ramfs_getdents64(int fd, void *kbuf, uint64_t count)
+{
+    struct ramfs_fd *entry = ramfs_get_fd(fd);
+    const struct ramfs_dirent_desc *table;
+    uint8_t *out = (uint8_t *)kbuf;
+    size_t table_count = 0U;
+    uint64_t used = 0U;
+
+    if (entry == NULL || (kbuf == NULL && count != 0U))
+        return -RAMFS_EBADF;
+    if (entry->node->type != RAMFS_DIR)
+        return -RAMFS_ENOTDIR;
+    table = ramfs_dir_table(entry->node, &table_count);
+    if (table == NULL)
+        return 0;
+    while (entry->offset < table_count) {
+        const struct ramfs_dirent_desc *d = &table[entry->offset];
+        size_t name_len = 0U;
+        uint64_t reclen;
+        struct ks_host_dirent64 *record;
+
+        while (d->name[name_len] != '\0')
+            name_len++;
+        reclen = (KS_DIRENT64_HEADER_SIZE + name_len + 1U + 7U) & ~7ULL;
+        if (reclen > count - used)
+            break;
+        record = (struct ks_host_dirent64 *)(void *)(out + used);
+        for (size_t i = 0U; i < reclen; i++)
+            out[used + i] = 0U;
+        record->d_ino = d->ino;
+        record->d_off = (int64_t)(entry->offset + 1U);
+        record->d_reclen = (uint16_t)reclen;
+        record->d_type = d->type;
+        for (size_t i = 0U; i <= name_len; i++)
+            record->d_name[i] = d->name[i];
+        used += reclen;
+        entry->offset++;
+    }
+    return (int64_t)used;
 }
 
 int64_t ramfs_ioctl(int fd, uint32_t request, void *kbuf, uint64_t len)
