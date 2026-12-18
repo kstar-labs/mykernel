@@ -8,7 +8,8 @@
 - 建立用户页表，进入 ring3，运行 ELF64 用户程序；
 - 通过 `ks` 分发 Linux syscall；
 - 提供只读 ramfs；
-- 启动可交互 BusyBox shell，执行 `ls`、`pwd`、`echo` 等命令。
+- 通过 `kt task_ext` 管理用户任务，支持 `fork`/`wait` 和 `ks execve`；
+- 启动可交互 BusyBox shell，执行 `ls`、`pwd`、`echo`、`cat /hello` 等命令。
 
 目标不是替代 Linux，而是展示一套逐步搭建的、可运行真实用户态程序的极简内核：
 
@@ -50,6 +51,8 @@ busybox  cat  echo  ls  sh
 /
 ~ # echo done
 done
+~ # cat /hello
+hello from rootfs
 ~ # exit
 ```
 
@@ -116,7 +119,12 @@ ks: user exit status=0x0000000000000000
 - ELF64 `ET_EXEC` loader、Linux 风格初始栈（argc/argv/envp/auxv）。
 - 只读 ramfs：`/`、`/bin`、`/dev`、`/hello`、`/bin/busybox` 等。
 - BusyBox 1.37.0 静态镜像，使用 standalone shell。
-- 交互式命令：`ls`、`ls /bin`、`pwd`、`echo`、`exit` 等。
+- 用户任务通过 `kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）挂接；任务切换时同步
+  用户页表、TSS 内核栈和 FS base。
+- `fork`/`wait` 使用真实 `kt` 任务和 `kt_task_handle` 回收，不再使用同步子进程。
+- 通过 `ks` 的 `exec_current` 宿主操作支持 `execve`，目前可从 shell 执行
+  `ls`、`cat`、`echo` 等 applet。
+- 交互式命令：`ls`、`ls /bin`、`pwd`、`echo`、`cat /hello`、`exit` 等。
 
 ## 目录结构
 
@@ -133,10 +141,11 @@ third_party/busybox/        BusyBox 源码与构建配置
 ## 已知限制
 
 - 当前实现是教学/演示性质，不是生产内核。
-- 没有真正的多进程调度：`fork` 是同步子进程模型，适合当前简单前台命令。
-- `execve` 尚未实现，因此需要 exec 的 applet 还没有完整支持。
+- 用户任务目前只支持 CPU0；`CLONE_VM` 线程和跨 CPU 用户任务尚未实现。
+- `fork`/`wait` 目前只跟踪一个前台子进程；管道、后台任务和作业控制尚未实现。
+- `execve` 目前只加载嵌入的 BusyBox 镜像（`/proc/self/exe` 和 `/bin/*` 路径），
+  还不支持从 rootfs 加载任意 ELF。
 - rootfs 是只读虚拟 ramfs；`chdir`、真实当前目录、文件创建和写入尚未实现。
-- `fork`/`wait` 已支持简单的 `ls` 路径，但管道、后台任务和作业控制尚未实现。
 - `TIOCGPGRP`、`getpgrp`、`setpgid` 等作业控制接口未实现，因此交互 shell 启动时会
   显示 `can't access tty; job control turned off`，但命令可以正常运行。
 - 还没有文件系统、网络、块设备、通用驱动框架和 rootfs 镜像。
