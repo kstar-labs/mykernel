@@ -68,6 +68,17 @@ struct user_ext {
 static struct user_process g_processes[USER_MAX_PROCESSES];
 static struct user_ext g_exts[USER_MAX_PROCESSES];
 
+#define USER_FUTEX_SLOTS 64U
+
+struct user_futex_waiter {
+    uint64_t uaddr;
+    struct kt_task_handle handle;
+    bool used;
+};
+
+static struct user_futex_waiter g_futex_waiters[USER_FUTEX_SLOTS];
+static uint32_t g_futex_lock;
+
 static const struct kt_task_ext_ops g_user_ext_ops = {
     .name = "uthread-mykernel",
 };
@@ -149,6 +160,128 @@ void user_process_set_map_next(uint64_t value)
 
     if (process != NULL)
         process->map_next = value;
+}
+
+static uint64_t user_futex_lock_irq(void)
+{
+    uint64_t flags = kt_port_irq_save();
+
+    while (__atomic_exchange_n(&g_futex_lock, 1U, __ATOMIC_ACQUIRE) != 0U)
+        __asm__ volatile("pause");
+    return flags;
+}
+
+static void user_futex_unlock_irq(uint64_t flags)
+{
+    __atomic_store_n(&g_futex_lock, 0U, __ATOMIC_RELEASE);
+    kt_port_irq_restore(flags);
+}
+
+int user_process_futex_wait(uint64_t uaddr, uint32_t expected,
+                            uint64_t deadline_ns)
+{
+    struct user_process *process = user_process_current();
+    struct kt_task_handle self;
+    uint32_t value;
+    uint64_t flags;
+
+    if (process == NULL)
+        return -EINVAL;
+    self = process->self_handle;
+
+    for (;;) {
+        int slot;
+
+        if (!user_space_copy_from_user(&value,
+                                       (const void *)(uintptr_t)uaddr,
+                                       sizeof(value)))
+            return -EFAULT;
+        if (value != expected)
+            return -EAGAIN;
+        if (user_process_signal_pending_effective())
+            return -EINTR;
+        if (deadline_ns != UINT64_MAX && kt_time_now_ns() >= deadline_ns)
+            return -ETIMEDOUT;
+
+        flags = user_futex_lock_irq();
+        if (!user_space_copy_from_user(&value,
+                                       (const void *)(uintptr_t)uaddr,
+                                       sizeof(value))) {
+            user_futex_unlock_irq(flags);
+            return -EFAULT;
+        }
+        if (value != expected) {
+            user_futex_unlock_irq(flags);
+            return -EAGAIN;
+        }
+        for (slot = 0; slot < (int)USER_FUTEX_SLOTS; slot++) {
+            if (!g_futex_waiters[slot].used)
+                break;
+        }
+        if (slot >= (int)USER_FUTEX_SLOTS) {
+            user_futex_unlock_irq(flags);
+            return -ENOMEM;
+        }
+        g_futex_waiters[slot].uaddr = uaddr;
+        g_futex_waiters[slot].handle = self;
+        g_futex_waiters[slot].used = true;
+        user_futex_unlock_irq(flags);
+
+        {
+            uint64_t sleep_flags = kt_port_irq_save();
+
+            kt_port_irq_enable();
+            kt_task_sleep_until_ns(deadline_ns);
+            kt_port_irq_restore(sleep_flags);
+        }
+
+        flags = user_futex_lock_irq();
+        {
+            bool still_waiting = false;
+
+            for (int i = 0; i < (int)USER_FUTEX_SLOTS; i++) {
+                if (!g_futex_waiters[i].used ||
+                    g_futex_waiters[i].uaddr != uaddr)
+                    continue;
+                if (g_futex_waiters[i].handle.slot != self.slot ||
+                    g_futex_waiters[i].handle.generation !=
+                        self.generation)
+                    continue;
+                g_futex_waiters[i].used = false;
+                still_waiting = true;
+                break;
+            }
+            user_futex_unlock_irq(flags);
+            if (!still_waiting)
+                return 0;
+        }
+        if (user_process_signal_pending_effective())
+            return -EINTR;
+        if (deadline_ns != UINT64_MAX && kt_time_now_ns() >= deadline_ns)
+            return -ETIMEDOUT;
+    }
+}
+
+int user_process_futex_wake(uint64_t uaddr, int count)
+{
+    struct kt_task_handle wake[USER_FUTEX_SLOTS];
+    int n = 0;
+    uint64_t flags;
+
+    if (count <= 0)
+        return 0;
+    flags = user_futex_lock_irq();
+    for (uint32_t i = 0U; i < USER_FUTEX_SLOTS && n < count; i++) {
+        if (!g_futex_waiters[i].used ||
+            g_futex_waiters[i].uaddr != uaddr)
+            continue;
+        wake[n++] = g_futex_waiters[i].handle;
+        g_futex_waiters[i].used = false;
+    }
+    user_futex_unlock_irq(flags);
+    for (int i = 0; i < n; i++)
+        (void)kt_task_handle_unblock(wake[i]);
+    return n;
 }
 
 static struct user_ext *user_ext_of_task(const struct kt_task *task)

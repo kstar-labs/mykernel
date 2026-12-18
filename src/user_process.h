@@ -55,6 +55,9 @@ uint64_t user_process_brk_current(void);
 void user_process_set_brk_current(uint64_t value);
 uint64_t user_process_map_next(void);
 void user_process_set_map_next(uint64_t value);
+int user_process_futex_wait(uint64_t uaddr, uint32_t expected,
+                            uint64_t deadline_ns);
+int user_process_futex_wake(uint64_t uaddr, int count);
 
 /* Process termination; invoked from the ks exit_current host op. */
 void user_process_exit(int status);

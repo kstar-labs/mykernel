@@ -12,6 +12,7 @@
 #define RAMFS_MAX_EPOLLS 8U
 #define RAMFS_MAX_EPOLL_ITEMS 16U
 #define RAMFS_MAX_PTYS 4U
+#define RAMFS_MAX_MOUNTS 4U
 #define RAMFS_PIPE_CAPACITY 4096U
 #define RAMFS_EROFS 30
 #define RAMFS_ENOENT 2
@@ -25,6 +26,12 @@
 #define RAMFS_EAGAIN 11
 #define RAMFS_EINVAL 22
 #define RAMFS_EPIPE 32
+#define RAMFS_EBUSY 16
+#define RAMFS_EEXIST 17
+#define RAMFS_ENODEV 19
+#define RAMFS_MS_RDONLY 1U
+#define RAMFS_MS_SILENT 0x8000U
+#define RAMFS_MS_MGC_VAL 0xC0ED0000U
 
 extern char busybox_elf_start[];
 extern char busybox_elf_end[];
@@ -91,6 +98,12 @@ struct ramfs_pty {
     bool used;
 };
 
+struct ramfs_mount {
+    char source[RAMFS_PATH_MAX];
+    char target[RAMFS_PATH_MAX];
+    bool used;
+};
+
 struct ramfs_ofd {
     const struct ramfs_node *node;
     struct ramfs_pipe *pipe;
@@ -129,6 +142,7 @@ static struct ramfs_node g_nodes[] = {
     { "/dev/pts/1", RAMFS_CHAR, NULL, 0U, 16U },
     { "/dev/pts/2", RAMFS_CHAR, NULL, 0U, 17U },
     { "/dev/pts/3", RAMFS_CHAR, NULL, 0U, 18U },
+    { "/mnt", RAMFS_DIR, NULL, 0U, 19U },
 };
 
 static struct ramfs_fd g_boot_fds[RAMFS_MAX_FDS];
@@ -138,6 +152,7 @@ static struct ramfs_pipe g_pipes[RAMFS_MAX_PIPES];
 static struct ramfs_eventfd g_eventfds[RAMFS_MAX_EVENTFDS];
 static struct ramfs_epoll g_epolls[RAMFS_MAX_EPOLLS];
 static struct ramfs_pty g_ptys[RAMFS_MAX_PTYS];
+static struct ramfs_mount g_mounts[RAMFS_MAX_MOUNTS];
 
 static struct ramfs_fd *ramfs_fds(void)
 {
@@ -321,7 +336,70 @@ static int ramfs_resolve_path(int dirfd, const char *path, char *out,
     return 0;
 }
 
-static const struct ramfs_node *ramfs_lookup_full(const char *full)
+static bool ramfs_path_prefix(const char *path, const char *prefix,
+                              size_t *prefix_len)
+{
+    size_t i = 0U;
+
+    while (prefix[i] != '\0') {
+        if (path[i] != prefix[i])
+            return false;
+        i++;
+    }
+    if (path[i] != '\0' && path[i] != '/')
+        return false;
+    if (prefix_len != NULL)
+        *prefix_len = i;
+    return true;
+}
+
+static int ramfs_mount_translate(const char *path, char *out, size_t capacity)
+{
+    int best = -1;
+    size_t best_len = 0U;
+    size_t pos = 0U;
+
+    for (uint32_t i = 0U; i < RAMFS_MAX_MOUNTS; i++) {
+        size_t len;
+
+        if (!g_mounts[i].used ||
+            !ramfs_path_prefix(path, g_mounts[i].target, &len))
+            continue;
+        if (best < 0 || len > best_len) {
+            best = (int)i;
+            best_len = len;
+        }
+    }
+    if (best < 0) {
+        while (path[pos] != '\0') {
+            if (pos + 1U >= capacity)
+                return -RAMFS_ENAMETOOLONG;
+            out[pos] = path[pos];
+            pos++;
+        }
+        out[pos] = '\0';
+        return 0;
+    }
+    {
+        const char *source = g_mounts[best].source;
+        const char *suffix = path + best_len;
+
+        while (*source != '\0') {
+            if (pos + 1U >= capacity)
+                return -RAMFS_ENAMETOOLONG;
+            out[pos++] = *source++;
+        }
+        while (*suffix != '\0') {
+            if (pos + 1U >= capacity)
+                return -RAMFS_ENAMETOOLONG;
+            out[pos++] = *suffix++;
+        }
+        out[pos] = '\0';
+    }
+    return 0;
+}
+
+static const struct ramfs_node *ramfs_lookup_raw_full(const char *full)
 {
     for (size_t i = 0U; i < sizeof(g_nodes) / sizeof(g_nodes[0]); i++) {
         const char *name = g_nodes[i].path;
@@ -333,6 +411,15 @@ static const struct ramfs_node *ramfs_lookup_full(const char *full)
             return &g_nodes[i];
     }
     return NULL;
+}
+
+static const struct ramfs_node *ramfs_lookup_full(const char *full)
+{
+    char mapped[RAMFS_PATH_MAX];
+
+    if (ramfs_mount_translate(full, mapped, sizeof(mapped)) < 0)
+        return NULL;
+    return ramfs_lookup_raw_full(mapped);
 }
 
 static int ramfs_find_node(int dirfd, const char *path,
@@ -347,6 +434,136 @@ static int ramfs_find_node(int dirfd, const char *path,
     *node = ramfs_lookup_full(full);
     if (*node == NULL)
         return -RAMFS_ENOENT;
+    return 0;
+}
+
+static int ramfs_mount_copy_path(const char *path, char *out, size_t capacity)
+{
+    return ramfs_resolve_path(KS_AT_FDCWD, path, out, capacity);
+}
+
+static bool ramfs_mount_path_busy(const char *path, const char *prefix)
+{
+    size_t len;
+
+    return ramfs_path_prefix(path, prefix, &len);
+}
+
+static bool ramfs_mount_busy(const char *target, const char *source)
+{
+    struct ramfs_fd *fds = ramfs_fds();
+
+    for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++) {
+        struct ramfs_ofd *ofd;
+
+        if (!fds[i].used)
+            continue;
+        ofd = fds[i].ofd;
+        if (ofd == NULL || ofd->node == NULL)
+            continue;
+        if (ramfs_mount_path_busy(ofd->node->path, target) ||
+            ramfs_mount_path_busy(ofd->node->path, source))
+            return true;
+    }
+    return false;
+}
+
+int64_t ramfs_mount(const char *source, const char *target,
+                    const char *fstype, uint64_t flags)
+{
+    char source_path[RAMFS_PATH_MAX];
+    char target_path[RAMFS_PATH_MAX];
+    const struct ramfs_node *source_node;
+    const struct ramfs_node *target_node;
+    uint64_t cleaned = flags &
+                       ~(uint64_t)(RAMFS_MS_SILENT | RAMFS_MS_MGC_VAL);
+    int rc;
+    int slot = -1;
+
+    if (cleaned & ~(uint64_t)RAMFS_MS_RDONLY)
+        return -RAMFS_EINVAL;
+    if (fstype != NULL && fstype[0] != '\0' &&
+        !strcmp_p(fstype, "ramfs") && !strcmp_p(fstype, "tmpfs"))
+        return -RAMFS_ENODEV;
+    rc = ramfs_mount_copy_path(source, source_path, sizeof(source_path));
+    if (rc < 0)
+        return rc;
+    rc = ramfs_mount_copy_path(target, target_path, sizeof(target_path));
+    if (rc < 0)
+        return rc;
+    if (strcmp_p(source_path, "/") || strcmp_p(target_path, "/"))
+        return -RAMFS_EINVAL;
+    if (strcmp_p(source_path, target_path))
+        return -RAMFS_EINVAL;
+    for (uint32_t i = 0U; i < RAMFS_MAX_MOUNTS; i++) {
+        if (!g_mounts[i].used)
+            continue;
+        if (strcmp_p(g_mounts[i].target, target_path) ||
+            strcmp_p(g_mounts[i].target, source_path) ||
+            strcmp_p(g_mounts[i].source, target_path) ||
+            strcmp_p(g_mounts[i].source, source_path))
+            return -RAMFS_EBUSY;
+    }
+    source_node = ramfs_lookup_raw_full(source_path);
+    if (source_node == NULL)
+        return -RAMFS_ENOENT;
+    if (source_node->type != RAMFS_DIR)
+        return -RAMFS_ENOTDIR;
+    target_node = ramfs_lookup_raw_full(target_path);
+    if (target_node == NULL)
+        return -RAMFS_ENOENT;
+    if (target_node->type != RAMFS_DIR)
+        return -RAMFS_ENOTDIR;
+    for (uint32_t i = 0U; i < RAMFS_MAX_MOUNTS; i++) {
+        if (!g_mounts[i].used) {
+            slot = (int)i;
+            break;
+        }
+    }
+    if (slot < 0)
+        return -RAMFS_EBUSY;
+    {
+        size_t i = 0U;
+
+        while (source_path[i] != '\0') {
+            g_mounts[slot].source[i] = source_path[i];
+            i++;
+        }
+        g_mounts[slot].source[i] = '\0';
+        i = 0U;
+        while (target_path[i] != '\0') {
+            g_mounts[slot].target[i] = target_path[i];
+            i++;
+        }
+        g_mounts[slot].target[i] = '\0';
+    }
+    g_mounts[slot].used = true;
+    return 0;
+}
+
+int64_t ramfs_umount2(const char *target, int flags)
+{
+    char target_path[RAMFS_PATH_MAX];
+    int found = -1;
+    int rc;
+
+    if (flags != 0)
+        return -RAMFS_EINVAL;
+    rc = ramfs_mount_copy_path(target, target_path, sizeof(target_path));
+    if (rc < 0)
+        return rc;
+    for (uint32_t i = 0U; i < RAMFS_MAX_MOUNTS; i++) {
+        if (g_mounts[i].used && strcmp_p(g_mounts[i].target, target_path)) {
+            found = (int)i;
+            break;
+        }
+    }
+    if (found < 0)
+        return -RAMFS_EINVAL;
+    if (ramfs_mount_busy(g_mounts[found].target,
+                         g_mounts[found].source))
+        return -RAMFS_EBUSY;
+    g_mounts[found].used = false;
     return 0;
 }
 
@@ -1244,6 +1461,7 @@ static const struct ramfs_dirent_desc root_entries[] = {
     { "bin", KS_DT_DIR, 2U },
     { "dev", KS_DT_DIR, 3U },
     { "hello", KS_DT_REG, 4U },
+    { "mnt", KS_DT_DIR, 19U },
 };
 static const struct ramfs_dirent_desc bin_entries[] = {
     { ".", KS_DT_DIR, 2U },
@@ -1272,6 +1490,11 @@ static const struct ramfs_dirent_desc pts_entries[] = {
     { "3", KS_DT_CHR, 18U },
 };
 
+static const struct ramfs_dirent_desc mnt_entries[] = {
+    { ".", KS_DT_DIR, 19U },
+    { "..", KS_DT_DIR, 1U },
+};
+
 static const struct ramfs_dirent_desc *ramfs_dir_table(
     const struct ramfs_node *node, size_t *count)
 {
@@ -1290,6 +1513,10 @@ static const struct ramfs_dirent_desc *ramfs_dir_table(
     if (strcmp_p(node->path, "/dev/pts")) {
         *count = sizeof(pts_entries) / sizeof(pts_entries[0]);
         return pts_entries;
+    }
+    if (strcmp_p(node->path, "/mnt")) {
+        *count = sizeof(mnt_entries) / sizeof(mnt_entries[0]);
+        return mnt_entries;
     }
     *count = 0U;
     return NULL;

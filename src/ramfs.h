@@ -53,6 +53,9 @@ int64_t ramfs_epoll_pwait(int epfd, struct ks_host_epoll_event *events,
                           int maxevents, int timeout_ms);
 int64_t ramfs_unlinkat(int dirfd, const char *path, int flags);
 int64_t ramfs_mkdirat(int dirfd, const char *path, int mode);
+int64_t ramfs_mount(const char *source, const char *target,
+                    const char *fstype, uint64_t flags);
+int64_t ramfs_umount2(const char *target, int flags);
 int64_t ramfs_renameat2(int olddirfd, const char *oldpath, int newdirfd,
                         const char *newpath, int flags);
 int64_t ramfs_ftruncate(int fd, int64_t length);
