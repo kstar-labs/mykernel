@@ -7363,6 +7363,49 @@ static int hostfs_stat_to_user(const struct ks_host_stat *hs, void *ubuf)
     return 0;
 }
 
+static int hostfs_prw_fd_check(int fd, bool is_write)
+{
+    struct ks_host_stat st;
+    int64_t rc;
+
+    if (g_file_ops == NULL)
+        return -ENOSYS;
+    if (g_file_ops->fstat != NULL) {
+        rc = g_file_ops->fstat(fd, &st);
+        if (rc == -ENOSYS) {
+            /* Optional host metadata: keep pread/pwrite usable. */
+        } else if (rc < 0) {
+            return (int)rc;
+        } else {
+            int type = (int)(st.mode & KS_S_IFMT);
+
+            if (type == KS_S_IFDIR)
+                return is_write ? -EBADF : -EISDIR;
+            if (type != KS_S_IFREG)
+                return -ESPIPE;
+        }
+    }
+    if (g_file_ops->fcntl != NULL) {
+        int64_t flags = g_file_ops->fcntl(fd, KS_F_GETFL, 0);
+
+        if (flags == -ENOSYS) {
+            /* Optional host metadata: keep pread/pwrite usable. */
+        } else if (flags < 0) {
+            return (int)flags;
+        } else {
+            int acc = (int)flags & KS_O_ACCMODE;
+
+            if (is_write) {
+                if (acc == KS_O_RDONLY)
+                    return -EBADF;
+            } else if (acc == KS_O_WRONLY) {
+                return -EBADF;
+            }
+        }
+    }
+    return 0;
+}
+
 static int64_t hostfs_read_user(int fd, char *ubuf, uint64_t count)
 {
     char kbuf[HOSTFS_IO_CHUNK];
@@ -7371,6 +7414,8 @@ static int64_t hostfs_read_user(int fd, char *ubuf, uint64_t count)
     if (count == 0U)
         return 0;
     if (ubuf == NULL)
+        return -EFAULT;
+    if (!user_range_accessible(ubuf, count))
         return -EFAULT;
     if (g_file_ops == NULL || g_file_ops->read == NULL)
         return -ENOSYS;
@@ -7811,9 +7856,13 @@ static int64_t hostfs_readv(int fd, uint64_t uiov, int iovcnt)
                                  (uint64_t)i * sizeof(iov)),
                                  &iov, sizeof(iov)) < 0)
             return total > 0U ? (int64_t)total : -EFAULT;
+        if (iov.iov_len > (1ULL << 31))
+            return total > 0U ? (int64_t)total : -EINVAL;
         if (iov.iov_len == 0U)
             continue;
-        if (iov.iov_base == 0U)
+        if (iov.iov_base == 0U ||
+            !user_range_accessible((const void *)(uintptr_t)iov.iov_base,
+                                   iov.iov_len))
             return total > 0U ? (int64_t)total : -EFAULT;
         rc = hostfs_read_user(fd, (char *)(uintptr_t)iov.iov_base,
                               iov.iov_len);
@@ -7845,9 +7894,13 @@ static int64_t hostfs_writev(int fd, uint64_t uiov, int iovcnt)
                                  (uint64_t)i * sizeof(iov)),
                                  &iov, sizeof(iov)) < 0)
             return total > 0U ? (int64_t)total : -EFAULT;
+        if (iov.iov_len > (1ULL << 31))
+            return total > 0U ? (int64_t)total : -EINVAL;
         if (iov.iov_len == 0U)
             continue;
-        if (iov.iov_base == 0U)
+        if (iov.iov_base == 0U ||
+            !user_range_accessible((const void *)(uintptr_t)iov.iov_base,
+                                   iov.iov_len))
             return total > 0U ? (int64_t)total : -EFAULT;
         rc = hostfs_write_user(fd, (const char *)(uintptr_t)iov.iov_base,
                                iov.iov_len);
@@ -7869,13 +7922,19 @@ static int64_t hostfs_pread_user(int fd, char *ubuf, uint64_t count,
 
     if (count == 0U)
         return 0;
-    if (offset < 0)
-        return -EINVAL;
     if (ubuf == NULL)
         return -EFAULT;
+    if (offset < 0)
+        return -EINVAL;
     if (g_file_ops == NULL || g_file_ops->lseek == NULL ||
         g_file_ops->read == NULL)
         return -ENOSYS;
+    {
+        int ferr = hostfs_prw_fd_check(fd, false);
+
+        if (ferr < 0)
+            return ferr;
+    }
 
     saved = g_file_ops->lseek(fd, 0, KS_SEEK_CUR);
     if (saved < 0)
@@ -7901,13 +7960,19 @@ static int64_t hostfs_pwrite_user(int fd, const char *ubuf, uint64_t count,
 
     if (count == 0U)
         return 0;
-    if (offset < 0)
-        return -EINVAL;
     if (ubuf == NULL)
         return -EFAULT;
+    if (offset < 0)
+        return -EINVAL;
     if (g_file_ops == NULL || g_file_ops->lseek == NULL ||
         g_file_ops->write == NULL)
         return -ENOSYS;
+    {
+        int ferr = hostfs_prw_fd_check(fd, true);
+
+        if (ferr < 0)
+            return ferr;
+    }
 
     saved = g_file_ops->lseek(fd, 0, KS_SEEK_CUR);
     if (saved < 0)
@@ -8076,10 +8141,96 @@ void readlinkat_handler(uint64_t regs[6], task_t *current)
     regs[0] = (uint64_t)rc;
 }
 
+static int64_t hostfs_pread_kbuf(int fd, void *kbuf, uint64_t count,
+                                 int64_t offset)
+{
+    int64_t saved;
+    int64_t rc;
+    int64_t restore;
+
+    if (g_file_ops == NULL || g_file_ops->lseek == NULL ||
+        g_file_ops->read == NULL)
+        return -ENOSYS;
+    saved = g_file_ops->lseek(fd, 0, KS_SEEK_CUR);
+    if (saved < 0)
+        return saved;
+    rc = g_file_ops->lseek(fd, offset, KS_SEEK_SET);
+    if (rc < 0)
+        return rc;
+    rc = g_file_ops->read(fd, kbuf, count);
+    restore = g_file_ops->lseek(fd, saved, KS_SEEK_SET);
+    if (rc < 0)
+        return rc;
+    if (restore < 0)
+        return restore;
+    return rc;
+}
+
 void sendfile_handler(uint64_t regs[6], task_t *current)
 {
+    int out_fd = (int)(int32_t)regs[0];
+    int in_fd = (int)(int32_t)regs[1];
+    uint64_t uoff = regs[2];
+    uint64_t count = regs[3];
+    char sbuf[HOSTFS_IO_CHUNK];
+    uint64_t off = 0U;
+    int64_t total = 0;
+    bool have_off;
+
     (void)current;
-    hostfs_enosys(regs);
+    if (g_file_ops == NULL || g_file_ops->fstat == NULL ||
+        g_file_ops->read == NULL || g_file_ops->write == NULL) {
+        hostfs_enosys(regs);
+        return;
+    }
+    {
+        struct ks_host_stat st;
+
+        if (g_file_ops->fstat(in_fd, &st) < 0 ||
+            (st.mode & KS_S_IFMT) != KS_S_IFREG) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+    }
+    have_off = uoff != 0U;
+    if (have_off &&
+        copy_from_user_bytes((const void *)(uintptr_t)uoff, &off,
+                             sizeof(off)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+    while (total >= 0 && (uint64_t)total < count) {
+        uint64_t want = count - (uint64_t)total;
+        int64_t nr;
+        int64_t wr;
+
+        if (want > sizeof(sbuf))
+            want = sizeof(sbuf);
+        if (have_off) {
+            nr = hostfs_pread_kbuf(in_fd, sbuf, want, (int64_t)off);
+        } else {
+            nr = g_file_ops->read(in_fd, sbuf, want);
+        }
+        if (nr <= 0)
+            break;
+        wr = g_file_ops->write(out_fd, sbuf, (uint64_t)nr);
+        if (wr < 0) {
+            if (total == 0)
+                total = wr;
+            break;
+        }
+        total += wr;
+        if (wr < nr)
+            break;
+        if (have_off)
+            off += (uint64_t)nr;
+    }
+    if (have_off &&
+        copy_to_user_bytes(&off, (void *)(uintptr_t)uoff, sizeof(off)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+    regs[0] = (uint64_t)total;
 }
 
 void mknod_handler(uint64_t regs[6], task_t *current, bool at)
