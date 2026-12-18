@@ -34,6 +34,8 @@ int user_process_getgroups(uint32_t *groups, uint32_t capacity,
                            uint32_t *count);
 int user_process_setgroups(const uint32_t *groups, uint32_t count);
 struct ks_host_task_policy *user_process_task_policy(void);
+struct ks_host_task_policy *user_process_task_policy_by_pid(
+    int pid, uint32_t *uid, uint32_t *euid);
 uint32_t user_process_process_count(void);
 uint64_t user_process_current_fs_base(void);
 int user_process_set_fs_base(uint64_t base);

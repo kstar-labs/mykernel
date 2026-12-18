@@ -575,6 +575,20 @@ static struct user_process *user_process_find(uint32_t pid)
     return NULL;
 }
 
+struct ks_host_task_policy *user_process_task_policy_by_pid(
+    int pid, uint32_t *uid, uint32_t *euid)
+{
+    struct user_process *process = user_process_find((uint32_t)pid);
+
+    if (process == NULL)
+        return NULL;
+    if (uid != NULL)
+        *uid = process->uid;
+    if (euid != NULL)
+        *euid = process->euid;
+    return &process->policy;
+}
+
 static bool user_process_group_exists(uint32_t pgid)
 {
     for (uint32_t i = 0U; i < USER_MAX_PROCESSES; i++) {

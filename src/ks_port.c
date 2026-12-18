@@ -188,6 +188,7 @@ static const struct ks_host_task_ops g_task_ops = {
     .getgroups = user_process_getgroups,
     .setgroups = user_process_setgroups,
     .task_policy = user_process_task_policy,
+    .task_policy_by_pid = user_process_task_policy_by_pid,
     .current_is_user_process = port_is_user_process,
     .process_count = port_process_count,
     .current_fs_base = port_current_fs_base,

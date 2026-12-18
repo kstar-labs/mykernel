@@ -710,6 +710,12 @@ struct ks_host_task_ops {
     /* 当前用户进程的 rlimit/umask/prctl 状态；非用户任务返回 NULL。 */
     struct ks_host_task_policy *(*task_policy)(void);
 
+    /* 按 PID 查找任务 policy（用于 prlimit64 的跨进程查询）。找到时返回
+       policy 并填写该任务当前 uid/euid；找不到返回 NULL。 */
+    struct ks_host_task_policy *(*task_policy_by_pid)(int pid,
+                                                       uint32_t *uid,
+                                                       uint32_t *euid);
+
     /* Per-task signal mask (blocked set) and saved mask used across a user
        signal handler.  Signal actions/pending remain process-shared. */
     uint64_t (*signal_mask_get)(void);
@@ -1095,6 +1101,9 @@ int ks_send_signal(int pid, int tid, int sig);
 int ks_futex_wait(uint64_t uaddr, uint32_t expected, uint64_t deadline_ns);
 int ks_futex_wake(uint64_t uaddr, int count);
 struct ks_host_task_policy *ks_task_policy(void);
+struct ks_host_task_policy *ks_task_policy_by_pid(int pid,
+                                                   uint32_t *uid,
+                                                   uint32_t *euid);
 uint64_t ks_signal_mask_get(void);
 void ks_signal_mask_set(uint64_t mask);
 uint64_t ks_signal_saved_mask_get(void);
@@ -5726,6 +5735,15 @@ struct ks_host_task_policy *ks_task_policy(void)
     return g_task_ops->task_policy();
 }
 
+struct ks_host_task_policy *ks_task_policy_by_pid(int pid,
+                                                   uint32_t *uid,
+                                                   uint32_t *euid)
+{
+    if (g_task_ops == NULL || g_task_ops->task_policy_by_pid == NULL)
+        return NULL;
+    return g_task_ops->task_policy_by_pid(pid, uid, euid);
+}
+
 uint64_t ks_signal_mask_get(void)
 {
     if (g_task_ops == NULL || g_task_ops->signal_mask_get == NULL)
@@ -6797,24 +6815,29 @@ void syscall_rlimit_handler(uint64_t syscall_num, uint64_t regs[6],
         int res = (int)(int32_t)regs[1];
         uint64_t newp = regs[2];
         uint64_t oldp = regs[3];
+        struct ks_host_task_policy *target_policy = policy;
         int64_t rc;
 
         if (pid != 0 && (uint32_t)pid != ks_current_pid()) {
-            regs[0] = (uint64_t)(int64_t)-ESRCH;
-            return;
+            uint32_t target_uid = 0U;
+            uint32_t target_euid = 0U;
+
+            target_policy = ks_task_policy_by_pid(pid, &target_uid,
+                                                  &target_euid);
+            if (target_policy == NULL) {
+                regs[0] = (uint64_t)(int64_t)-ESRCH;
+                return;
+            }
+            if (ks_current_euid() != 0U &&
+                ks_current_euid() != target_uid &&
+                ks_current_euid() != target_euid) {
+                regs[0] = (uint64_t)(int64_t)-EPERM;
+                return;
+            }
         }
         if (!hostcore_rlimit_valid(res)) {
             regs[0] = (uint64_t)(int64_t)-EINVAL;
             return;
-        }
-        if (oldp != 0U) {
-            rl.rlim_cur = policy->rlimits[res].cur;
-            rl.rlim_max = policy->rlimits[res].max;
-            if (copy_to_user_bytes(&rl, (void *)(uintptr_t)oldp,
-                                   sizeof(rl)) < 0) {
-                regs[0] = (uint64_t)(int64_t)-EFAULT;
-                return;
-            }
         }
         if (newp != 0U) {
             if (copy_from_user_bytes((const void *)(uintptr_t)newp, &rl,
@@ -6822,9 +6845,18 @@ void syscall_rlimit_handler(uint64_t syscall_num, uint64_t regs[6],
                 regs[0] = (uint64_t)(int64_t)-EFAULT;
                 return;
             }
-            rc = hostcore_rlimit_apply(policy, res, &rl);
+            rc = hostcore_rlimit_apply(target_policy, res, &rl);
             if (rc < 0) {
                 regs[0] = (uint64_t)rc;
+                return;
+            }
+        }
+        if (oldp != 0U) {
+            rl.rlim_cur = target_policy->rlimits[res].cur;
+            rl.rlim_max = target_policy->rlimits[res].max;
+            if (copy_to_user_bytes(&rl, (void *)(uintptr_t)oldp,
+                                   sizeof(rl)) < 0) {
+                regs[0] = (uint64_t)(int64_t)-EFAULT;
                 return;
             }
         }
