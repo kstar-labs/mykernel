@@ -640,13 +640,27 @@ struct ks_host_task_ops {
     int (*sleep_until_ns)(uint64_t deadline_ns);
 
     /* 复制当前进程或创建共享地址空间线程；返回子 PID/TID 或负 errno。
-       child_stack 是 CLONE_VM 线程的新栈（fork 时为 0）；frame 是当前
-       syscall 的 trap frame 指针。 */
-    int (*clone_current)(uint64_t flags, uint64_t child_stack, void *frame);
+       child_stack 是 CLONE_VM 线程的新栈（fork 时为 0）；parent_tidptr、
+       tls、child_tidptr 对应 clone(2) 的参数；frame 是当前 syscall 的
+       trap frame 指针。宿主负责按 flags 实现 fork/thread 语义。 */
+    int (*clone_current)(uint64_t flags, uint64_t child_stack,
+                         uint64_t parent_tidptr, uint64_t tls,
+                         uint64_t child_tidptr, void *frame);
 
     /* 等待并回收一个子进程。返回子 PID；WNOHANG 无结果返回 0；失败负 errno。
-       exit_code 是原始退出码，utime/stime 为子进程 CPU 时间（纳秒，可为 NULL）。 */
-    int (*wait_child)(int pid, int options, int *exit_code, uint64_t *utime_ns, uint64_t *stime_ns);
+       exit_code 是原始退出码；exit_signal 非 0 表示子进程被该信号终止；
+       utime/stime 为子进程 CPU 时间（纳秒，可为 NULL）。 */
+    int (*wait_child)(int pid, int options, int *exit_code,
+                      int *exit_signal, uint64_t *utime_ns,
+                      uint64_t *stime_ns);
+
+    /* Linux set_tid_address(2)：记录当前任务的 clear_child_tid 并在任务退出
+       时清零、唤醒等待者；返回当前 TID。 */
+    uint32_t (*set_tid_address)(uint64_t uaddr);
+
+    /* exit_group(2)：终止当前线程组并回收；与 exit_current 不同，它必须让
+       线程组内所有任务退出。宿主不实现时库退回 exit_current。 */
+    void (*exit_group_current)(int status);
 
     /* 用宿主文件系统加载并替换当前进程映像；成功时改写 trap frame 并以 0
        返回，失败返回负 errno 且保持当前进程不变。argv/envp 是内核地址。 */
@@ -1028,8 +1042,14 @@ void ks_current_cpu_times(uint64_t *utime_ns, uint64_t *stime_ns);
 void ks_exit_current(int status);
 int ks_yield_current(void);
 int ks_sleep_until_ns(uint64_t deadline_ns);
-int ks_clone_current(uint64_t flags, uint64_t child_stack, void *frame);
-int ks_wait_child(int pid, int options, int *exit_code, uint64_t *utime_ns, uint64_t *stime_ns);
+int ks_clone_current(uint64_t flags, uint64_t child_stack,
+                     uint64_t parent_tidptr, uint64_t tls,
+                     uint64_t child_tidptr, void *frame);
+int ks_wait_child(int pid, int options, int *exit_code,
+                  int *exit_signal, uint64_t *utime_ns,
+                  uint64_t *stime_ns);
+uint32_t ks_set_tid_address(uint64_t uaddr);
+void ks_exit_group_current(int status);
 int ks_exec_current(const char *path, char *const argv[], char *const envp[], void *frame);
 struct ks_host_signal_state *ks_signal_state(void);
 int ks_send_signal(int pid, int tid, int sig);
@@ -5521,20 +5541,42 @@ int ks_sleep_until_ns(uint64_t deadline_ns)
 }
 
 int ks_clone_current(uint64_t flags, uint64_t child_stack,
-                              void *frame)
+                     uint64_t parent_tidptr, uint64_t tls,
+                     uint64_t child_tidptr, void *frame)
 {
     if (g_task_ops == NULL || g_task_ops->clone_current == NULL)
         return -ENOSYS;
-    return g_task_ops->clone_current(flags, child_stack, frame);
+    return g_task_ops->clone_current(flags, child_stack, parent_tidptr, tls,
+                                     child_tidptr, frame);
 }
 
 int ks_wait_child(int pid, int options, int *exit_code,
-                           uint64_t *utime_ns, uint64_t *stime_ns)
+                  int *exit_signal, uint64_t *utime_ns,
+                  uint64_t *stime_ns)
 {
     if (g_task_ops == NULL || g_task_ops->wait_child == NULL)
         return -ENOSYS;
-    return g_task_ops->wait_child(pid, options, exit_code, utime_ns,
-                                  stime_ns);
+    return g_task_ops->wait_child(pid, options, exit_code, exit_signal,
+                                  utime_ns, stime_ns);
+}
+
+uint32_t ks_set_tid_address(uint64_t uaddr)
+{
+    if (g_task_ops == NULL || g_task_ops->set_tid_address == NULL)
+        return ks_current_tid();
+    return g_task_ops->set_tid_address(uaddr);
+}
+
+void ks_exit_group_current(int status)
+{
+    if (g_task_ops != NULL && g_task_ops->exit_group_current != NULL) {
+        g_task_ops->exit_group_current(status);
+        for (;;) {
+        }
+    }
+    ks_exit_current(status);
+    for (;;) {
+    }
 }
 
 int ks_exec_current(const char *path, char *const argv[],
@@ -5653,7 +5695,9 @@ void exit_handler(uint64_t regs[6])
 
 void exit_group_handler(uint64_t regs[6])
 {
-    sys_exit((int)regs[0]);
+    ks_exit_group_current((int)regs[0]);
+    for (;;) {
+    }
 }
 
 void wait_handler(uint64_t regs[6], task_t *me)
@@ -5661,19 +5705,22 @@ void wait_handler(uint64_t regs[6], task_t *me)
     uint64_t utime_ns = 0;
     uint64_t stime_ns = 0;
     int exit_code = 0;
+    int exit_signal = 0;
     int64_t rc;
     int wait_pid = (int)(int32_t)regs[0];
     int options = (int)regs[2];
 
     (void)me;
-    rc = ks_wait_child(wait_pid, options, &exit_code,
-                                &utime_ns, &stime_ns);
+    rc = ks_wait_child(wait_pid, options, &exit_code, &exit_signal,
+                       &utime_ns, &stime_ns);
     if (rc <= 0) {
         regs[0] = (uint64_t)rc;
         return;
     }
     if (regs[1] != 0U) {
-        int status = (exit_code & 0xFF) << 8;
+        int status = exit_signal != 0
+                         ? (exit_signal & 0x7F)
+                         : ((exit_code & 0xFF) << 8);
 
         if (copy_to_user_bytes(&status, (void *)(uintptr_t)regs[1],
                                sizeof(status)) < 0) {
@@ -5769,7 +5816,8 @@ void host_execve_handler(uint64_t regs[6], trap_frame_t *frame)
 #if KS_ENABLE_PROC_CREATE
 void host_clone_handler(uint64_t regs[6], trap_frame_t *frame)
 {
-    int64_t rc = ks_clone_current(regs[0], regs[1], frame);
+    int64_t rc = ks_clone_current(regs[0], regs[1], regs[2], regs[3],
+                                       regs[4], frame);
 
     regs[0] = (uint64_t)rc;
 }
@@ -5787,11 +5835,11 @@ void proc_ids_handler(uint64_t syscall_num, uint64_t regs[6], task_t *current)
     switch (syscall_num) {
     case LINUX_SYS_SET_TID_ADDR:
         /*
-           Store of clear_child_tid is tied to futex/task exit; the host port
-           currently only has to return the TID. Full futex wake remains a
-           later task-policy port.
+           The host stores clear_child_tid and performs the futex wake when
+           the task exits. The library only preserves the Linux return value:
+           the current TID.
         */
-        regs[0] = (uint64_t)ks_current_tid();
+        regs[0] = (uint64_t)ks_set_tid_address(regs[0]);
         break;
     case LINUX_SYS_GETTID:
         regs[0] = (uint64_t)ks_current_tid();

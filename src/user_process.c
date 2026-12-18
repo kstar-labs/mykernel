@@ -19,6 +19,10 @@ extern void mykernel_enter_user_frame(struct trap_frame *frame,
 
 #define ENOENT 2
 #define ENOEXEC 8
+#define CLONE_SETTLS 0x00080000ULL
+#define CLONE_PARENT_SETTID 0x00100000ULL
+#define CLONE_CHILD_CLEARTID 0x00200000ULL
+
 #define ECHILD 10
 #define EAGAIN 11
 #define ENOMEM 12
@@ -39,6 +43,7 @@ struct user_process {
     uint32_t child_pid;
     int child_slot;
     struct kt_task_handle child_handle;
+    uint64_t ctid_ptr;
 };
 
 struct user_ext {
@@ -206,7 +211,8 @@ static int user_process_slot_index(const struct user_process *process)
 }
 
 int user_process_clone_current(uint64_t flags, uint64_t child_stack,
-                               void *frame_ptr)
+                               uint64_t parent_tidptr, uint64_t tls,
+                               uint64_t child_tidptr, void *frame_ptr)
 {
     struct user_process *parent = user_process_current();
     struct user_process *child;
@@ -235,7 +241,8 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     *child_ext = (struct user_ext){ 0 };
     child->used = true;
     child->ppid = parent->pid;
-    child->fs_base = parent->fs_base;
+    child->fs_base = (flags & CLONE_SETTLS) != 0U ? tls : parent->fs_base;
+    child->ctid_ptr = (flags & CLONE_CHILD_CLEARTID) != 0U ? child_tidptr : 0U;
     child->child_slot = -1;
     if (!user_space_clone(&child->table)) {
         if (child->table.root_pa != 0U)
@@ -273,6 +280,12 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
         *child_ext = (struct user_ext){ 0 };
         return -EAGAIN;
     }
+    if ((flags & CLONE_PARENT_SETTID) != 0U && parent_tidptr != 0U) {
+        uint32_t child_pid = child->pid;
+
+        (void)user_space_copy_to_user((void *)(uintptr_t)parent_tidptr,
+                                      &child_pid, sizeof(child_pid));
+    }
     parent->has_child = true;
     parent->child_pid = child->pid;
     parent->child_slot = slot;
@@ -281,7 +294,8 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
 }
 
 int user_process_wait_child(int pid, int options, int *exit_code,
-                            uint64_t *utime_ns, uint64_t *stime_ns)
+                            int *exit_signal, uint64_t *utime_ns,
+                            uint64_t *stime_ns)
 {
     struct user_process *parent = user_process_current();
     struct user_process *child;
@@ -320,6 +334,8 @@ int user_process_wait_child(int pid, int options, int *exit_code,
     parent->child_handle = (struct kt_task_handle){ 0 };
     if (exit_code != NULL)
         *exit_code = status;
+    if (exit_signal != NULL)
+        *exit_signal = 0;
     if (utime_ns != NULL)
         *utime_ns = 0U;
     if (stime_ns != NULL)
@@ -377,6 +393,21 @@ int user_process_exec_current(const char *path, char *const argv[],
     frame->ss = 0x2BU;
     frame->rflags = 0x202U;
     return 0;
+}
+
+uint32_t user_process_set_tid_address(uint64_t uaddr)
+{
+    struct user_process *process = user_process_current();
+
+    if (process != NULL)
+        process->ctid_ptr = uaddr;
+    return user_process_current_tid();
+}
+
+void user_process_exit_group(int status)
+{
+    user_process_exit(status);
+    __builtin_unreachable();
 }
 
 void user_process_context_switch(struct kt_task *prev, struct kt_task *next)
@@ -459,6 +490,12 @@ void user_process_exit(int status)
 
     if (process == NULL)
         kt_task_exit(status);
+    if (process->ctid_ptr != 0U) {
+        uint32_t zero = 0U;
+
+        (void)user_space_copy_to_user((void *)(uintptr_t)process->ctid_ptr,
+                                      &zero, sizeof(zero));
+    }
     process->exited = true;
     kt_port_irq_enable();
     kt_task_exit(status);

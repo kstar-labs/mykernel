@@ -28,9 +28,13 @@ void user_process_exit(int status);
 
 /* ks host ops: fork a real kt user task and wait for one child. */
 int user_process_clone_current(uint64_t flags, uint64_t child_stack,
-                               void *frame);
+                               uint64_t parent_tidptr, uint64_t tls,
+                               uint64_t child_tidptr, void *frame);
 int user_process_wait_child(int pid, int options, int *exit_code,
-                            uint64_t *utime_ns, uint64_t *stime_ns);
+                            int *exit_signal, uint64_t *utime_ns,
+                            uint64_t *stime_ns);
+uint32_t user_process_set_tid_address(uint64_t uaddr);
+void user_process_exit_group(int status);
 int user_process_exec_current(const char *path, char *const argv[],
                               char *const envp[], void *frame);
 

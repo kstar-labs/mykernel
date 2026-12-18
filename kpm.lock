@@ -78,8 +78,8 @@ version = "0.3.0"
 license = "MIT"
 contract = "ks-host-1"
 repository = "https://github.com/pengzechen/ks-lab"
-source = "git:https://cxc.net.cn/kpm/git/ks.git"
-source_commit = "2fdac6293085d19bd91c8fd893dca5d61fce64c1"
+source = "git:https://github.com/pengzechen/ks-lab#0dae3c427e757bad7e3d2a20766e47914ab7616f"
+source_commit = "0dae3c427e757bad7e3d2a20766e47914ab7616f"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.3.0"
@@ -120,8 +120,8 @@ size = 208523
 [[artifact]]
 package = "ks"
 path = "include/ks.h"
-sha256 = "f57154f25642025126a606551afbfd1f5f1dcd7e258d0f06cfc04703a1b70639"
-size = 283967
+sha256 = "3b6eeec7323fcb70874b942ef5fb90e729749bb9956b5d1e06ebfc1df2ebd4a3"
+size = 285851
 
 [[dependency]]
 package = "kb"

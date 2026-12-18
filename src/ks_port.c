@@ -171,6 +171,8 @@ static const struct ks_host_task_ops g_task_ops = {
     .sleep_until_ns = port_sleep_until_ns,
     .clone_current = user_process_clone_current,
     .wait_child = user_process_wait_child,
+    .set_tid_address = user_process_set_tid_address,
+    .exit_group_current = user_process_exit_group,
     .exec_current = user_process_exec_current,
 };
 
