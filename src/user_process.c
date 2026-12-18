@@ -23,6 +23,8 @@ extern void mykernel_enter_user_frame(struct trap_frame *frame,
 #define CLONE_PARENT_SETTID 0x00100000ULL
 #define CLONE_CHILD_CLEARTID 0x00200000ULL
 
+#define EPERM 1
+#define ESRCH 3
 #define ECHILD 10
 #define EAGAIN 11
 #define ENOMEM 12
@@ -37,6 +39,12 @@ struct user_process {
     uint64_t fs_base;
     uint32_t pid;
     uint32_t ppid;
+    uint32_t uid;
+    uint32_t euid;
+    uint32_t gid;
+    uint32_t egid;
+    uint32_t pgid;
+    uint32_t sid;
     bool used;
     bool exited;
     bool has_child;
@@ -154,6 +162,8 @@ int user_process_run_init(void)
     if (task == NULL)
         return -1;
     process->pid = task->id;
+    process->pgid = process->pid;
+    process->sid = process->pid;
     if (!kt_task_handle_from_task(task, &handle))
         return -1;
     if (!kt_task_handle_set_affinity(handle, 0U) ||
@@ -241,6 +251,12 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     *child_ext = (struct user_ext){ 0 };
     child->used = true;
     child->ppid = parent->pid;
+    child->uid = parent->uid;
+    child->euid = parent->euid;
+    child->gid = parent->gid;
+    child->egid = parent->egid;
+    child->pgid = parent->pgid;
+    child->sid = parent->sid;
     child->fs_base = (flags & CLONE_SETTLS) != 0U ? tls : parent->fs_base;
     child->ctid_ptr = (flags & CLONE_CHILD_CLEARTID) != 0U ? child_tidptr : 0U;
     child->child_slot = -1;
@@ -457,6 +473,124 @@ uint32_t user_process_current_ppid(void)
     struct user_process *process = user_process_current();
 
     return process != NULL ? process->ppid : 0U;
+}
+
+uint32_t user_process_current_uid(void)
+{
+    struct user_process *process = user_process_current();
+
+    return process != NULL ? process->uid : 0U;
+}
+
+uint32_t user_process_current_euid(void)
+{
+    struct user_process *process = user_process_current();
+
+    return process != NULL ? process->euid : 0U;
+}
+
+uint32_t user_process_current_gid(void)
+{
+    struct user_process *process = user_process_current();
+
+    return process != NULL ? process->gid : 0U;
+}
+
+uint32_t user_process_current_egid(void)
+{
+    struct user_process *process = user_process_current();
+
+    return process != NULL ? process->egid : 0U;
+}
+
+int user_process_set_current_ids(uint32_t uid, uint32_t euid,
+                                 uint32_t gid, uint32_t egid)
+{
+    struct user_process *process = user_process_current();
+
+    if (process == NULL)
+        return -ESRCH;
+    process->uid = uid;
+    process->euid = euid;
+    process->gid = gid;
+    process->egid = egid;
+    return 0;
+}
+
+static struct user_process *user_process_find(uint32_t pid)
+{
+    if (pid == 0U)
+        return user_process_current();
+    for (uint32_t i = 0U; i < USER_MAX_PROCESSES; i++) {
+        if (g_processes[i].used && g_processes[i].pid == pid)
+            return &g_processes[i];
+    }
+    return NULL;
+}
+
+static bool user_process_group_exists(uint32_t pgid)
+{
+    for (uint32_t i = 0U; i < USER_MAX_PROCESSES; i++) {
+        if (g_processes[i].used && g_processes[i].pgid == pgid)
+            return true;
+    }
+    return false;
+}
+
+int user_process_setpgid(int pid, int pgid)
+{
+    struct user_process *current = user_process_current();
+    struct user_process *target;
+
+    if (current == NULL)
+        return -ESRCH;
+    target = user_process_find((uint32_t)pid);
+    if (target == NULL)
+        return -ESRCH;
+    if (pgid != 0)
+        target->pgid = (uint32_t)pgid;
+    else if (pid != 0)
+        target->pgid = (uint32_t)pid;
+    else
+        target->pgid = current->pid;
+    return 0;
+}
+
+int user_process_getpgid(int pid, uint32_t *pgid)
+{
+    struct user_process *target = user_process_find((uint32_t)pid);
+
+    if (target == NULL)
+        return -ESRCH;
+    if (pgid != NULL)
+        *pgid = target->pgid;
+    return 0;
+}
+
+int user_process_getsid(int pid, uint32_t *sid)
+{
+    struct user_process *target = user_process_find((uint32_t)pid);
+
+    if (target == NULL)
+        return -ESRCH;
+    if (sid != NULL)
+        *sid = target->sid;
+    return 0;
+}
+
+int user_process_setsid(uint32_t *sid)
+{
+    struct user_process *current = user_process_current();
+
+    if (current == NULL)
+        return -ESRCH;
+    if (user_process_group_exists(current->pid))
+        return -EPERM;
+    current->sid = current->pid;
+    current->pgid = current->pid;
+    if (sid != NULL)
+        *sid = current->sid;
+    return 0;
 }
 
 uint32_t user_process_process_count(void)

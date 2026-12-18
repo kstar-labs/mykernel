@@ -17,7 +17,10 @@
 static uint32_t port_current_pid(void) { return user_process_current_pid(); }
 static uint32_t port_current_tid(void) { return user_process_current_tid(); }
 static uint32_t port_current_ppid(void) { return user_process_current_ppid(); }
-static uint32_t port_uid(void) { return 0U; }
+static uint32_t port_current_uid(void) { return user_process_current_uid(); }
+static uint32_t port_current_euid(void) { return user_process_current_euid(); }
+static uint32_t port_current_gid(void) { return user_process_current_gid(); }
+static uint32_t port_current_egid(void) { return user_process_current_egid(); }
 static bool port_is_user_process(void) { return user_process_current_is_user(); }
 static uint32_t port_process_count(void) { return user_process_process_count(); }
 static uint64_t port_current_fs_base(void) { return user_process_current_fs_base(); }
@@ -173,10 +176,15 @@ static const struct ks_host_task_ops g_task_ops = {
     .current_pid = port_current_pid,
     .current_tid = port_current_tid,
     .current_ppid = port_current_ppid,
-    .current_uid = port_uid,
-    .current_euid = port_uid,
-    .current_gid = port_uid,
-    .current_egid = port_uid,
+    .current_uid = port_current_uid,
+    .current_euid = port_current_euid,
+    .current_gid = port_current_gid,
+    .current_egid = port_current_egid,
+    .set_current_ids = user_process_set_current_ids,
+    .setpgid = user_process_setpgid,
+    .getpgid = user_process_getpgid,
+    .getsid = user_process_getsid,
+    .setsid = user_process_setsid,
     .current_is_user_process = port_is_user_process,
     .process_count = port_process_count,
     .current_fs_base = port_current_fs_base,

@@ -19,6 +19,16 @@ bool user_process_current_is_user(void);
 uint32_t user_process_current_pid(void);
 uint32_t user_process_current_tid(void);
 uint32_t user_process_current_ppid(void);
+uint32_t user_process_current_uid(void);
+uint32_t user_process_current_euid(void);
+uint32_t user_process_current_gid(void);
+uint32_t user_process_current_egid(void);
+int user_process_set_current_ids(uint32_t uid, uint32_t euid,
+                                 uint32_t gid, uint32_t egid);
+int user_process_setpgid(int pid, int pgid);
+int user_process_getpgid(int pid, uint32_t *pgid);
+int user_process_getsid(int pid, uint32_t *sid);
+int user_process_setsid(uint32_t *sid);
 uint32_t user_process_process_count(void);
 uint64_t user_process_current_fs_base(void);
 int user_process_set_fs_base(uint64_t base);
