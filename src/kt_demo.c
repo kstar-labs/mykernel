@@ -1,0 +1,152 @@
+/*
+ * kt integration for mykernel.
+ *
+ * BSP: bind kt CPU state, install IDT, bring up LAPIC, initialize time and the
+ * boot task, start the local timer, then start APs through kb.  Each AP binds
+ * its own kt CPU state and becomes the kt idle task for that CPU.
+ *
+ * A high-priority controller task creates one pinned worker task per CPU,
+ * waits for all workers to finish, reports the observed CPU mask and powers off.
+ * Workers do not print directly, so concurrent serial output cannot interleave.
+ */
+#include "kt_demo.h"
+
+#include "idt.h"
+#include "kb.h"
+#include "kt.h"
+#include "kt_ports.h"
+#include "lapic.h"
+#include "smp.h"
+
+static volatile uint64_t g_worker_cpus;
+
+static void worker_entry(void *arg)
+{
+    uint32_t cpu;
+
+    (void)arg;
+    cpu = kt_port_this_cpu()->cpu_index;
+    __atomic_fetch_or(&g_worker_cpus, 1ULL << cpu, __ATOMIC_RELEASE);
+    kt_task_sleep_ticks(1U);
+    kt_task_exit(0);
+}
+
+static void controller_entry(void *arg)
+{
+    struct kt_task *workers[KB_CONFIG_CPU_COUNT];
+    int status;
+
+    (void)arg;
+    for (uint32_t cpu = 0U; cpu < KB_CONFIG_CPU_COUNT; cpu++) {
+        struct kt_task_attr attr;
+
+        attr.cpu = cpu;
+        attr.pinned = true;
+        attr.policy = KT_TASK_SCHED_NORMAL;
+        attr.rt_priority = 0U;
+        workers[cpu] = kt_task_create_kthread(worker_entry,
+                                               (void *)(uintptr_t)cpu,
+                                               &attr, "worker");
+        if (workers[cpu] == NULL) {
+            kb_debug_puts("kt: worker task creation failed\n");
+            kb_system_poweroff();
+        }
+    }
+    for (uint32_t cpu = 0U; cpu < KB_CONFIG_CPU_COUNT; cpu++)
+        kt_sched_enqueue(workers[cpu]);
+
+    for (uint32_t cpu = 0U; cpu < KB_CONFIG_CPU_COUNT; cpu++) {
+        if (!kt_task_join(workers[cpu], &status) || status != 0) {
+            kb_debug_puts("kt: worker join failed, cpu=");
+            kb_debug_hex64(cpu);
+            kb_debug_puts("\n");
+            kb_system_poweroff();
+        }
+    }
+    kb_debug_puts("kt: workers joined, cpu mask=");
+    kb_debug_hex64(__atomic_load_n(&g_worker_cpus, __ATOMIC_ACQUIRE));
+    kb_debug_puts("\n");
+    kb_debug_puts("kt: kt demo complete\n");
+    kb_system_poweroff();
+}
+
+KT_NORETURN void mykernel_idle_loop(void)
+{
+    for (;;) {
+        if (kt_sched_balance_idle()) {
+            kt_sched_schedule();
+            continue;
+        }
+        __asm__ volatile("sti; hlt");
+    }
+}
+
+static void mykernel_ap_entry(uint32_t cpu, void *arg)
+{
+    struct kt_task *idle;
+    uintptr_t stack_low;
+    uintptr_t stack_high;
+
+    (void)arg;
+    if (cpu == 0U || cpu >= KB_CONFIG_CPU_COUNT) {
+        kb_debug_puts("kt: invalid AP index\n");
+        kb_system_poweroff();
+    }
+
+    mykernel_kt_bind_cpu(cpu);
+    mykernel_idt_load();
+    mykernel_lapic_init();
+
+    smp_ap_stack_bounds(cpu, &stack_low, &stack_high);
+    idle = kt_task_init_ap_idle(cpu, stack_low, stack_high);
+    if (idle == NULL) {
+        kb_debug_puts("kt: AP idle init failed\n");
+        kb_system_poweroff();
+    }
+    kt_sched_init(idle);
+    kt_timer_start();
+    kt_sched_cpu_set_online(cpu, true);
+    smp_ap_ready(cpu);
+    mykernel_idle_loop();
+}
+
+void mykernel_kt_start(const struct kb_boot_info *boot)
+{
+    struct kt_task_attr attr;
+    struct kt_task *controller;
+
+    mykernel_kt_bind_cpu(0U);
+    mykernel_idt_init();
+    mykernel_lapic_init();
+    kt_time_init_bsp();
+    kt_task_init_boot();
+    kt_sched_init(&kt_task_boot);
+    kt_sched_cpu_set_online(0U, true);
+    kt_timer_start();
+
+    kb_debug_puts("kt: time source=");
+    kb_debug_puts(kt_time_source());
+    kb_debug_puts(" highres=");
+    kb_debug_hex64((uint64_t)kt_time_highres_available());
+    kb_debug_puts(" oneshot=");
+    kb_debug_hex64((uint64_t)kt_timer_oneshot_enabled());
+    kb_debug_puts("\n");
+
+    smp_start_secondaries(boot, mykernel_ap_entry);
+    kb_debug_puts("kt: AP schedulers online\n");
+
+    attr.cpu = 0U;
+    attr.pinned = true;
+    attr.policy = KT_TASK_SCHED_FIFO;
+    attr.rt_priority = 80U;
+    controller = kt_task_create_kthread(controller_entry, NULL, &attr,
+                                        "controller");
+    if (controller == NULL) {
+        kb_debug_puts("kt: controller creation failed\n");
+        kb_system_poweroff();
+    }
+    kt_sched_enqueue(controller);
+    kb_debug_puts("kt: controller enqueued\n");
+    kt_sched_schedule();
+    mykernel_idle_loop();
+}

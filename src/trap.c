@@ -1,0 +1,125 @@
+/* Minimal IDT and trap dispatch for mykernel's kt port. */
+#include "idt.h"
+
+#include "kb.h"
+#include "kt.h"
+#include "lapic.h"
+
+#define KERNEL_CODE_SELECTOR 0x10U
+#define IDT_INTERRUPT_GATE 0x8EU
+#define TRAP_VECTOR_TIMER 0x20U
+#define TRAP_VECTOR_RESCHED 0xF1U
+#define TRAP_VECTOR_SPURIOUS 0xFFU
+
+struct idt_gate {
+    uint16_t offset_low;
+    uint16_t selector;
+    uint8_t ist;
+    uint8_t type_attr;
+    uint16_t offset_mid;
+    uint32_t offset_high;
+    uint32_t zero;
+} KT_PACKED;
+
+struct idtr {
+    uint16_t limit;
+    uint64_t base;
+} KT_PACKED;
+
+KT_STATIC_ASSERT(sizeof(struct idt_gate) == 16, "IDT gate must be 16 bytes");
+KT_STATIC_ASSERT(sizeof(struct idtr) == 10, "IDTR must be 10 bytes");
+KT_STATIC_ASSERT(offsetof(struct trap_frame, vector) == 120,
+                 "trap frame vector offset mismatch");
+KT_STATIC_ASSERT(offsetof(struct trap_frame, error_code) == 128,
+                 "trap frame error_code offset mismatch");
+KT_STATIC_ASSERT(offsetof(struct trap_frame, rip) == 136,
+                 "trap frame rip offset mismatch");
+KT_STATIC_ASSERT(sizeof(struct trap_frame) == 176,
+                 "trap frame size mismatch");
+
+static struct idt_gate g_idt[256] __attribute__((aligned(16)));
+static struct idtr g_idtr;
+static volatile uint32_t g_irq_depth[KB_CONFIG_CPU_COUNT];
+
+extern const uintptr_t isr_stub_table[256];
+
+static void idt_set_gate(uint32_t vector, uintptr_t handler)
+{
+    struct idt_gate *gate = &g_idt[vector];
+
+    gate->offset_low = (uint16_t)(handler & 0xFFFFU);
+    gate->selector = KERNEL_CODE_SELECTOR;
+    gate->ist = 0U;
+    gate->type_attr = IDT_INTERRUPT_GATE;
+    gate->offset_mid = (uint16_t)((handler >> 16) & 0xFFFFU);
+    gate->offset_high = (uint32_t)(handler >> 32);
+    gate->zero = 0U;
+}
+
+void mykernel_idt_load(void)
+{
+    __asm__ volatile("lidt %0" : : "m"(g_idtr) : "memory");
+}
+
+void mykernel_idt_init(void)
+{
+    for (uint32_t vector = 0U; vector < 256U; vector++)
+        idt_set_gate(vector, isr_stub_table[vector]);
+    g_idtr.limit = (uint16_t)(sizeof(g_idt) - 1U);
+    g_idtr.base = (uint64_t)(uintptr_t)&g_idt[0];
+    __asm__ volatile("mfence" : : : "memory");
+    mykernel_idt_load();
+
+    /* We do not use the legacy 8259 PIC. */
+    __asm__ volatile("outb %0, $0x21" : : "a"((uint8_t)0xFF));
+    __asm__ volatile("outb %0, $0xA1" : : "a"((uint8_t)0xFF));
+}
+
+static uint32_t trap_cpu_index(void)
+{
+    struct kt_cpu *cpu = kt_port_this_cpu();
+
+    if (cpu == NULL || cpu->cpu_index >= KB_CONFIG_CPU_COUNT)
+        return 0U;
+    return cpu->cpu_index;
+}
+
+bool mykernel_in_irq_context(void)
+{
+    return g_irq_depth[trap_cpu_index()] != 0U;
+}
+
+void trap_dispatch(struct trap_frame *frame)
+{
+    uint32_t cpu = trap_cpu_index();
+    uint32_t vector = (uint32_t)frame->vector;
+
+    g_irq_depth[cpu]++;
+    if (vector == TRAP_VECTOR_TIMER) {
+        kt_port_timer_handle_interrupt();
+    } else if (vector == TRAP_VECTOR_RESCHED) {
+        kt_sched_request_resched();
+        mykernel_lapic_eoi();
+    } else if (vector == TRAP_VECTOR_SPURIOUS) {
+        /* Spurious APIC interrupts must not be acknowledged. */
+    } else {
+        kb_debug_puts("\nTRAP fatal vector=");
+        kb_debug_hex64(vector);
+        kb_debug_puts(" error=");
+        kb_debug_hex64(frame->error_code);
+        kb_debug_puts(" rip=");
+        kb_debug_hex64(frame->rip);
+        kb_debug_puts("\n");
+        kb_system_poweroff();
+    }
+    g_irq_depth[cpu]--;
+}
+
+void trap_return_check(void)
+{
+    if (!kt_preemptible())
+        return;
+    if (!kt_sched_need_resched())
+        return;
+    kt_sched_schedule();
+}

@@ -17,3 +17,7 @@ source = "git:https://cxc.net.cn/kpm/git/ktypes.git"
 [[package]]
 name = "km"
 source = "git:https://cxc.net.cn/kpm/git/km.git"
+
+[[package]]
+name = "kt"
+source = "git:https://cxc.net.cn/kpm/git/kt.git"

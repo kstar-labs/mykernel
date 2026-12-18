@@ -6,7 +6,8 @@
                 "${workspaceFolder}/**",
                 "${workspaceFolder}/.kpm/vendor/kb/include",
                 "${workspaceFolder}/.kpm/vendor/km/include",
-                "${workspaceFolder}/.kpm/vendor/ktypes/include"
+                "${workspaceFolder}/.kpm/vendor/ktypes/include",
+                "${workspaceFolder}/.kpm/vendor/kt/include"
             ],
             "defines": [],
             "compilerPath": "/usr/bin/gcc",
