@@ -2,6 +2,7 @@
 #include "ramfs.h"
 
 #include "kb.h"
+#include "serial.h"
 
 #define RAMFS_MAX_FDS 16
 #define RAMFS_PATH_MAX 128
@@ -184,8 +185,12 @@ int64_t ramfs_read(int fd, void *kbuf, uint64_t len)
     node = entry->node;
     if (node->type == RAMFS_DIR)
         return -RAMFS_EISDIR;
-    if (node->type == RAMFS_CHAR)
-        return 0;
+    if (node->type == RAMFS_CHAR) {
+        if (len == 0U)
+            return 0;
+        dst[0] = mykernel_serial_getc();
+        return 1;
+    }
     if (entry->offset >= node->size)
         return 0;
     available = node->size - entry->offset;
@@ -336,6 +341,44 @@ int64_t ramfs_poll(struct ks_host_pollfd *fds, uint32_t nfds, int timeout_ms)
             ready++;
     }
     return ready;
+}
+
+int64_t ramfs_ioctl(int fd, uint32_t request, void *kbuf, uint64_t len)
+{
+    struct ramfs_fd *entry = ramfs_get_fd(fd);
+
+    if (entry == NULL)
+        return -RAMFS_EBADF;
+    if (entry->node->type != RAMFS_CHAR)
+        return -25; /* ENOTTY */
+    if (request == KS_TCGETS) {
+        struct ks_host_termios *term = (struct ks_host_termios *)kbuf;
+
+        if (term == NULL || len < sizeof(*term))
+            return -RAMFS_EBADF;
+        for (size_t i = 0U; i < sizeof(*term); i++)
+            ((uint8_t *)term)[i] = 0U;
+        term->c_iflag = 0U;
+        term->c_oflag = 0U;
+        term->c_cflag = 0U;
+        term->c_lflag = 0U;
+        return 0;
+    }
+    if (request == KS_TIOCGWINSZ) {
+        struct ks_host_winsize *win = (struct ks_host_winsize *)kbuf;
+
+        if (win == NULL || len < sizeof(*win))
+            return -RAMFS_EBADF;
+        win->ws_row = 24U;
+        win->ws_col = 80U;
+        win->ws_xpixel = 0U;
+        win->ws_ypixel = 0U;
+        return 0;
+    }
+    if (request == KS_TCSETS || request == KS_TCSETSW ||
+        request == KS_TCSETSF || request == KS_TIOCSWINSZ)
+        return 0;
+    return -25; /* ENOTTY */
 }
 
 int64_t ramfs_fcntl(int fd, int cmd, uint64_t arg)

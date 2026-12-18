@@ -16,6 +16,7 @@ int64_t ramfs_newfstatat(int dirfd, const char *path,
 int64_t ramfs_getcwd(char *buf, uint64_t size);
 int64_t ramfs_faccessat(int dirfd, const char *path, int mode, int flags);
 int64_t ramfs_fcntl(int fd, int cmd, uint64_t arg);
+int64_t ramfs_ioctl(int fd, uint32_t request, void *kbuf, uint64_t len);
 int64_t ramfs_dup(int oldfd);
 int64_t ramfs_dup3(int oldfd, int newfd, int flags);
 int64_t ramfs_poll(struct ks_host_pollfd *fds, uint32_t nfds, int timeout_ms);

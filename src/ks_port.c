@@ -161,6 +161,7 @@ static const struct ks_host_file_ops g_file_ops = {
     .dup = ramfs_dup,
     .dup3 = ramfs_dup3,
     .poll = ramfs_poll,
+    .ioctl = ramfs_ioctl,
 };
 
 static const struct ks_host_task_ops g_task_ops = {
