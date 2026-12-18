@@ -11,6 +11,7 @@
 #define RAMFS_MAX_EVENTFDS 16U
 #define RAMFS_MAX_EPOLLS 8U
 #define RAMFS_MAX_EPOLL_ITEMS 16U
+#define RAMFS_MAX_PTYS 4U
 #define RAMFS_PIPE_CAPACITY 4096U
 #define RAMFS_EROFS 30
 #define RAMFS_ENOENT 2
@@ -72,19 +73,41 @@ struct ramfs_epoll {
     bool used;
 };
 
+struct ramfs_pty_ring {
+    uint8_t data[RAMFS_PIPE_CAPACITY];
+    uint64_t head;
+    uint64_t tail;
+    uint64_t bytes;
+};
+
+struct ramfs_pty {
+    struct ramfs_pty_ring m2s;
+    struct ramfs_pty_ring s2m;
+    struct ks_host_termios termios;
+    struct ks_host_winsize winsize;
+    uint32_t fg_pgid;
+    uint32_t master_refs;
+    uint32_t slave_refs;
+    bool used;
+};
+
 struct ramfs_ofd {
     const struct ramfs_node *node;
     struct ramfs_pipe *pipe;
     struct ramfs_eventfd *eventfd;
     struct ramfs_epoll *epoll;
+    struct ramfs_pty *pty;
     uint64_t offset;
     int flags;
     uint32_t refs;
     bool used;
     bool pipe_write;
+    bool pty_master;
 };
 
 static const char root_hello[] = "hello from rootfs\n";
+
+static bool strcmp_p(const char *a, const char *b);
 
 static struct ramfs_node g_nodes[] = {
     { "/", RAMFS_DIR, NULL, 0U, 1U },
@@ -100,6 +123,12 @@ static struct ramfs_node g_nodes[] = {
     { "/bin/ls", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 10U },
     { "/dev/null", RAMFS_CHAR, NULL, 0U, 11U },
     { "/bin/usertest", RAMFS_FILE, (const uint8_t *)user_elf_start, 0U, 12U },
+    { "/dev/ptmx", RAMFS_CHAR, NULL, 0U, 13U },
+    { "/dev/pts", RAMFS_DIR, NULL, 0U, 14U },
+    { "/dev/pts/0", RAMFS_CHAR, NULL, 0U, 15U },
+    { "/dev/pts/1", RAMFS_CHAR, NULL, 0U, 16U },
+    { "/dev/pts/2", RAMFS_CHAR, NULL, 0U, 17U },
+    { "/dev/pts/3", RAMFS_CHAR, NULL, 0U, 18U },
 };
 
 static struct ramfs_fd g_boot_fds[RAMFS_MAX_FDS];
@@ -108,6 +137,7 @@ static struct ramfs_ofd g_ofds[RAMFS_MAX_OFDS];
 static struct ramfs_pipe g_pipes[RAMFS_MAX_PIPES];
 static struct ramfs_eventfd g_eventfds[RAMFS_MAX_EVENTFDS];
 static struct ramfs_epoll g_epolls[RAMFS_MAX_EPOLLS];
+static struct ramfs_pty g_ptys[RAMFS_MAX_PTYS];
 
 static struct ramfs_fd *ramfs_fds(void)
 {
@@ -159,6 +189,17 @@ static void ramfs_ofd_put(struct ramfs_ofd *ofd)
         ofd->eventfd->used = false;
     if (ofd->epoll != NULL)
         ofd->epoll->used = false;
+    if (ofd->pty != NULL) {
+        if (ofd->pty_master) {
+            if (ofd->pty->master_refs > 0U)
+                ofd->pty->master_refs--;
+        } else {
+            if (ofd->pty->slave_refs > 0U)
+                ofd->pty->slave_refs--;
+        }
+        if (ofd->pty->master_refs == 0U && ofd->pty->slave_refs == 0U)
+            ofd->pty->used = false;
+    }
     *ofd = (struct ramfs_ofd){ 0 };
 }
 
@@ -322,6 +363,115 @@ static int ramfs_fd_alloc(struct ramfs_ofd *ofd, bool cloexec)
         return fd;
     }
     return -24; /* EMFILE */
+}
+
+static uint64_t ramfs_pty_ring_read(struct ramfs_pty_ring *ring, void *dst,
+                                    uint64_t len)
+{
+    uint64_t n = len < ring->bytes ? len : ring->bytes;
+
+    for (uint64_t i = 0U; i < n; i++) {
+        ((uint8_t *)dst)[i] =
+            ring->data[(ring->head + i) % RAMFS_PIPE_CAPACITY];
+    }
+    ring->head = (ring->head + n) % RAMFS_PIPE_CAPACITY;
+    ring->bytes -= n;
+    return n;
+}
+
+static uint64_t ramfs_pty_ring_write(struct ramfs_pty_ring *ring,
+                                     const void *src, uint64_t len)
+{
+    uint64_t n = len;
+    uint64_t space = RAMFS_PIPE_CAPACITY - ring->bytes;
+
+    if (n > space)
+        n = space;
+    for (uint64_t i = 0U; i < n; i++) {
+        ring->data[(ring->tail + i) % RAMFS_PIPE_CAPACITY] =
+            ((const uint8_t *)src)[i];
+    }
+    ring->tail = (ring->tail + n) % RAMFS_PIPE_CAPACITY;
+    ring->bytes += n;
+    return n;
+}
+
+static struct ramfs_pty *ramfs_pty_alloc(void)
+{
+    for (uint32_t i = 0U; i < RAMFS_MAX_PTYS; i++) {
+        struct ramfs_pty *pty = &g_ptys[i];
+        size_t k;
+
+        if (pty->used)
+            continue;
+        for (k = 0U; k < sizeof(*pty); k++)
+            ((uint8_t *)pty)[k] = 0U;
+        pty->used = true;
+        pty->termios.c_iflag = 0x00000500U;
+        pty->termios.c_oflag = 0x00000005U;
+        pty->termios.c_cflag = 0x000000BFU;
+        pty->termios.c_lflag = 0x00008A3BU;
+        pty->termios.c_cc[4] = 0x04U;
+        pty->termios.c_cc[6] = 0x01U;
+        pty->winsize.ws_row = 24U;
+        pty->winsize.ws_col = 80U;
+        return pty;
+    }
+    return NULL;
+}
+
+static int ramfs_pty_slave_index(const char *path)
+{
+    static const char *const names[RAMFS_MAX_PTYS] = {
+        "/dev/pts/0",
+        "/dev/pts/1",
+        "/dev/pts/2",
+        "/dev/pts/3",
+    };
+
+    for (uint32_t i = 0U; i < RAMFS_MAX_PTYS; i++) {
+        if (strcmp_p(path, names[i]))
+            return (int)i;
+    }
+    return -1;
+}
+
+static int64_t ramfs_open_pty(const struct ramfs_node *node, bool master,
+                              uint32_t index, int flags)
+{
+    struct ramfs_pty *pty;
+    struct ramfs_ofd *ofd;
+    int fd;
+
+    if (master) {
+        pty = ramfs_pty_alloc();
+        if (pty == NULL)
+            return -24; /* EMFILE */
+    } else {
+        if (index >= RAMFS_MAX_PTYS)
+            return -RAMFS_ENOENT;
+        pty = &g_ptys[index];
+        if (!pty->used || pty->master_refs == 0U)
+            return -RAMFS_ENOENT;
+    }
+    ofd = ramfs_ofd_alloc(node, flags & ~KS_O_CLOEXEC);
+    if (ofd == NULL) {
+        if (master)
+            pty->used = false;
+        return -23; /* ENFILE */
+    }
+    ofd->pty = pty;
+    ofd->pty_master = master;
+    if (master)
+        pty->master_refs = 1U;
+    else
+        pty->slave_refs++;
+    fd = ramfs_fd_alloc(ofd, (flags & KS_O_CLOEXEC) != 0);
+    if (fd < 0) {
+        ramfs_ofd_put(ofd);
+        return fd;
+    }
+    return fd;
 }
 
 static struct ramfs_pipe *ramfs_pipe_alloc(void)
@@ -517,6 +667,14 @@ int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode)
     }
     if ((flags & KS_O_DIRECTORY) != 0 && node->type != RAMFS_DIR)
         return -RAMFS_ENOTDIR;
+    if (strcmp_p(node->path, "/dev/ptmx"))
+        return ramfs_open_pty(node, true, 0U, flags);
+    {
+        int pty_index = ramfs_pty_slave_index(node->path);
+
+        if (pty_index >= 0)
+            return ramfs_open_pty(node, false, (uint32_t)pty_index, flags);
+    }
     if (node->type == RAMFS_FILE && access_mode != KS_O_RDONLY)
         return -RAMFS_EROFS;
     if (node->type == RAMFS_DIR && access_mode != KS_O_RDONLY)
@@ -614,6 +772,27 @@ int64_t ramfs_read(int fd, void *kbuf, uint64_t len)
     }
     if (entry->epoll != NULL)
         return -RAMFS_EINVAL;
+    if (entry->pty != NULL) {
+        struct ramfs_pty *pty = entry->pty;
+        struct ramfs_pty_ring *ring =
+            entry->pty_master ? &pty->m2s : &pty->s2m;
+
+        if (len == 0U)
+            return 0;
+        for (;;) {
+            if (ring->bytes > 0U)
+                break;
+            if ((entry->pty_master ? pty->slave_refs
+                                   : pty->master_refs) == 0U)
+                return 0;
+            if ((entry->flags & KS_O_NONBLOCK) != 0)
+                return -RAMFS_EAGAIN;
+            if (user_process_signal_pending_effective())
+                return -RAMFS_EINTR;
+            kt_sched_yield();
+        }
+        return (int64_t)ramfs_pty_ring_read(ring, dst, len);
+    }
     node = entry->node;
     if (node->type == RAMFS_DIR)
         return -RAMFS_EISDIR;
@@ -697,6 +876,27 @@ int64_t ramfs_write(int fd, const void *kbuf, uint64_t len)
     }
     if (entry->epoll != NULL)
         return -RAMFS_EINVAL;
+    if (entry->pty != NULL) {
+        struct ramfs_pty *pty = entry->pty;
+        struct ramfs_pty_ring *ring =
+            entry->pty_master ? &pty->s2m : &pty->m2s;
+
+        if (len == 0U)
+            return 0;
+        for (;;) {
+            if ((entry->pty_master ? pty->slave_refs
+                                   : pty->master_refs) == 0U)
+                return -RAMFS_EPIPE;
+            if (ring->bytes < RAMFS_PIPE_CAPACITY)
+                break;
+            if ((entry->flags & KS_O_NONBLOCK) != 0)
+                return -RAMFS_EAGAIN;
+            if (user_process_signal_pending_effective())
+                return -RAMFS_EINTR;
+            kt_sched_yield();
+        }
+        return (int64_t)ramfs_pty_ring_write(ring, src, len);
+    }
     if (entry->node->type != RAMFS_CHAR)
         return -RAMFS_EROFS;
     if (entry->node->ino != 11U)
@@ -884,6 +1084,23 @@ static uint16_t ramfs_poll_revents(const struct ramfs_ofd *entry,
         }
         return revents;
     }
+    if (entry->pty != NULL) {
+        const struct ramfs_pty *pty = entry->pty;
+        const struct ramfs_pty_ring *in =
+            entry->pty_master ? &pty->m2s : &pty->s2m;
+        const struct ramfs_pty_ring *out =
+            entry->pty_master ? &pty->s2m : &pty->m2s;
+
+        if ((events & KS_POLLIN) != 0U && in->bytes > 0U)
+            revents |= KS_POLLIN;
+        if ((events & KS_POLLOUT) != 0U &&
+            out->bytes < RAMFS_PIPE_CAPACITY)
+            revents |= KS_POLLOUT;
+        if ((entry->pty_master ? pty->slave_refs
+                               : pty->master_refs) == 0U)
+            revents |= KS_POLLHUP;
+        return revents;
+    }
     if (entry->eventfd != NULL) {
         if (entry->eventfd->counter > 0U &&
             (events & KS_POLLIN) != 0U)
@@ -1028,6 +1245,16 @@ static const struct ramfs_dirent_desc dev_entries[] = {
     { "..", KS_DT_DIR, 1U },
     { "console", KS_DT_CHR, 9U },
     { "null", KS_DT_CHR, 11U },
+    { "ptmx", KS_DT_CHR, 13U },
+    { "pts", KS_DT_DIR, 14U },
+};
+static const struct ramfs_dirent_desc pts_entries[] = {
+    { ".", KS_DT_DIR, 14U },
+    { "..", KS_DT_DIR, 3U },
+    { "0", KS_DT_CHR, 15U },
+    { "1", KS_DT_CHR, 16U },
+    { "2", KS_DT_CHR, 17U },
+    { "3", KS_DT_CHR, 18U },
 };
 
 static const struct ramfs_dirent_desc *ramfs_dir_table(
@@ -1044,6 +1271,10 @@ static const struct ramfs_dirent_desc *ramfs_dir_table(
     if (strcmp_p(node->path, "/dev")) {
         *count = sizeof(dev_entries) / sizeof(dev_entries[0]);
         return dev_entries;
+    }
+    if (strcmp_p(node->path, "/dev/pts")) {
+        *count = sizeof(pts_entries) / sizeof(pts_entries[0]);
+        return pts_entries;
     }
     *count = 0U;
     return NULL;
@@ -1096,6 +1327,52 @@ int64_t ramfs_ioctl(int fd, uint32_t request, void *kbuf, uint64_t len)
 
     if (entry == NULL)
         return -RAMFS_EBADF;
+    if (entry->pty != NULL) {
+        struct ramfs_pty *pty = entry->pty;
+
+        if (request == KS_TCGETS) {
+            if (kbuf == NULL || len < sizeof(pty->termios))
+                return -RAMFS_EBADF;
+            for (size_t i = 0U; i < sizeof(pty->termios); i++)
+                ((uint8_t *)kbuf)[i] = ((const uint8_t *)&pty->termios)[i];
+            return 0;
+        }
+        if (request == KS_TCSETS || request == KS_TCSETSW ||
+            request == KS_TCSETSF) {
+            if (kbuf == NULL || len < sizeof(pty->termios))
+                return -RAMFS_EBADF;
+            for (size_t i = 0U; i < sizeof(pty->termios); i++)
+                ((uint8_t *)&pty->termios)[i] = ((const uint8_t *)kbuf)[i];
+            return 0;
+        }
+        if (request == KS_TIOCGWINSZ) {
+            if (kbuf == NULL || len < sizeof(pty->winsize))
+                return -RAMFS_EBADF;
+            for (size_t i = 0U; i < sizeof(pty->winsize); i++)
+                ((uint8_t *)kbuf)[i] = ((const uint8_t *)&pty->winsize)[i];
+            return 0;
+        }
+        if (request == KS_TIOCSWINSZ) {
+            if (kbuf == NULL || len < sizeof(pty->winsize))
+                return -RAMFS_EBADF;
+            for (size_t i = 0U; i < sizeof(pty->winsize); i++)
+                ((uint8_t *)&pty->winsize)[i] = ((const uint8_t *)kbuf)[i];
+            return 0;
+        }
+        if (request == (uint32_t)TIOCGPGRP) {
+            if (kbuf == NULL || len < sizeof(uint32_t))
+                return -RAMFS_EBADF;
+            *(uint32_t *)kbuf = pty->fg_pgid;
+            return 0;
+        }
+        if (request == (uint32_t)TIOCSPGRP) {
+            if (kbuf == NULL || len < sizeof(uint32_t))
+                return -RAMFS_EBADF;
+            pty->fg_pgid = *(uint32_t *)kbuf;
+            return 0;
+        }
+        return -25; /* ENOTTY */
+    }
     if (entry->pipe != NULL || entry->eventfd != NULL ||
         entry->epoll != NULL || entry->node->type != RAMFS_CHAR)
         return -25; /* ENOTTY */
