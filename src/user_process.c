@@ -46,10 +46,6 @@ struct user_process {
     uint64_t signal_saved_mask;
     bool used;
     bool exited;
-    bool has_child;
-    uint32_t child_pid;
-    int child_slot;
-    struct kt_task_handle child_handle;
     struct kt_task_handle self_handle;
     uint64_t ctid_ptr;
     int exit_signal;
@@ -185,9 +181,6 @@ int user_process_run_init(void)
     process->ppid = 1U;
     process->used = true;
     process->exited = false;
-    process->has_child = false;
-    process->child_pid = 0U;
-    process->child_slot = -1;
     ramfs_fd_table_init(process->fds);
 
     ext->base.domain = KT_TASK_DOMAIN_UTHREAD;
@@ -306,8 +299,6 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     }
     if (child_stack != 0U)
         return -EINVAL;
-    if (parent->has_child)
-        return -EAGAIN;
 
     child = user_process_alloc_slot();
     if (child == NULL)
@@ -348,7 +339,6 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     child->signal.saved_blocked = 0U;
     child->fs_base = (flags & CLONE_SETTLS) != 0U ? tls : parent->fs_base;
     child->ctid_ptr = (flags & CLONE_CHILD_CLEARTID) != 0U ? child_tidptr : 0U;
-    child->child_slot = -1;
     if (!user_space_clone(&child->table)) {
         if (child->table.root_pa != 0U)
             (void)user_space_destroy_clone(&child->table);
@@ -395,11 +385,21 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
                                       &child_pid, sizeof(child_pid));
     }
     child->self_handle = handle;
-    parent->has_child = true;
-    parent->child_pid = child->pid;
-    parent->child_slot = slot;
-    parent->child_handle = handle;
     return (int)child->pid;
+}
+
+static bool user_process_wait_matches(const struct user_process *parent,
+                                      const struct user_process *child, int pid)
+{
+    if (!child->used || child == parent || child->ppid != parent->pid)
+        return false;
+    if (pid > 0)
+        return child->pid == (uint32_t)pid;
+    if (pid == 0)
+        return child->pgid == parent->pgid;
+    if (pid < -1)
+        return child->pgid == (uint32_t)(-(int64_t)pid);
+    return true;
 }
 
 int user_process_wait_child(int pid, int options, int *exit_code,
@@ -407,52 +407,71 @@ int user_process_wait_child(int pid, int options, int *exit_code,
                             uint64_t *stime_ns)
 {
     struct user_process *parent = user_process_current();
-    struct user_process *child;
-    struct user_ext *child_ext;
     uint64_t irq_flags;
     int status = 0;
     int child_pid;
     int child_exit_signal = 0;
-    bool ok;
 
-    if (parent == NULL || !parent->has_child || parent->child_slot < 0 ||
-        parent->child_slot >= (int)USER_MAX_PROCESSES)
-        return -ECHILD;
-    child = &g_processes[parent->child_slot];
-    child_ext = &g_exts[parent->child_slot];
-    child_pid = (int)parent->child_pid;
-    if (pid > 0 && pid != child_pid)
-        return -ECHILD;
-    if ((options & 1) != 0 && !child->exited)
-        return 0;
-
-    irq_flags = kt_port_irq_save();
-    kt_port_irq_enable();
-    ok = kt_task_handle_join(parent->child_handle, &status);
-    kt_port_irq_restore(irq_flags);
-    if (!ok)
+    if (parent == NULL)
         return -ECHILD;
 
-    if (child->used) {
+    for (;;) {
+        struct user_process *child = NULL;
+        struct user_ext *child_ext;
+        int child_slot = -1;
+        bool have_matching = false;
+
+        for (uint32_t i = 0U; i < USER_MAX_PROCESSES; i++) {
+            struct user_process *candidate = &g_processes[i];
+
+            if (!user_process_wait_matches(parent, candidate, pid))
+                continue;
+            have_matching = true;
+            if (candidate->exited) {
+                child = candidate;
+                child_slot = (int)i;
+                break;
+            }
+        }
+        if (!have_matching)
+            return -ECHILD;
+        if (child == NULL) {
+            if ((options & 1) != 0)
+                return 0;
+            /*
+               wait4(2) can block until any matching child exits.  A child exit
+               sends SIGCHLD and unblocks this task; rescan after every wakeup.
+            */
+            irq_flags = kt_port_irq_save();
+            kt_port_irq_enable();
+            kt_task_sleep_until_ns(UINT64_MAX);
+            kt_port_irq_restore(irq_flags);
+            continue;
+        }
+        child_ext = &g_exts[child_slot];
+        irq_flags = kt_port_irq_save();
+        kt_port_irq_enable();
+        if (!kt_task_handle_join(child->self_handle, &status)) {
+            kt_port_irq_restore(irq_flags);
+            return -ECHILD;
+        }
+        kt_port_irq_restore(irq_flags);
+        child_pid = (int)child->pid;
         child_exit_signal = child->exit_signal;
         (void)user_space_destroy_clone(&child->table);
         ramfs_fd_table_clear(child->fds);
         *child = (struct user_process){ 0 };
         *child_ext = (struct user_ext){ 0 };
+        if (exit_code != NULL)
+            *exit_code = status;
+        if (exit_signal != NULL)
+            *exit_signal = child_exit_signal;
+        if (utime_ns != NULL)
+            *utime_ns = 0U;
+        if (stime_ns != NULL)
+            *stime_ns = 0U;
+        return child_pid;
     }
-    parent->has_child = false;
-    parent->child_pid = 0U;
-    parent->child_slot = -1;
-    parent->child_handle = (struct kt_task_handle){ 0 };
-    if (exit_code != NULL)
-        *exit_code = status;
-    if (exit_signal != NULL)
-        *exit_signal = child_exit_signal;
-    if (utime_ns != NULL)
-        *utime_ns = 0U;
-    if (stime_ns != NULL)
-        *stime_ns = 0U;
-    return child_pid;
 }
 
 int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
