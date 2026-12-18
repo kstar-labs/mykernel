@@ -20,6 +20,8 @@
 extern void mykernel_enter_user_frame(struct trap_frame *frame,
                                       uint64_t root_pa, uint64_t kstack_top)
     __attribute__((noreturn));
+extern char busybox_elf_start[];
+extern char busybox_elf_end[];
 
 
 #define USER_MAX_PROCESSES 8U
@@ -49,6 +51,8 @@ struct user_process {
     struct kt_task_handle self_handle;
     uint64_t ctid_ptr;
     int exit_signal;
+    const uint8_t *image;
+    uint64_t image_size;
 };
 
 struct user_ext {
@@ -181,6 +185,8 @@ int user_process_run_init(void)
     process->ppid = 1U;
     process->used = true;
     process->exited = false;
+    process->image = (const uint8_t *)busybox_elf_start;
+    process->image_size = (uint64_t)(busybox_elf_end - busybox_elf_start);
     ramfs_fd_table_init(process->fds);
 
     ext->base.domain = KT_TASK_DOMAIN_UTHREAD;
@@ -221,42 +227,18 @@ int user_process_run_init(void)
     return status;
 }
 
-extern char busybox_elf_start[];
-extern char busybox_elf_end[];
-extern char user_elf_start[];
-extern char user_elf_end[];
-
-static bool user_path_is_usertest(const char *path)
-{
-    static const char usertest[] = "/bin/usertest";
-    size_t i;
-
-    for (i = 0U; usertest[i] != '\0'; i++) {
-        if (path[i] != usertest[i])
-            return false;
-    }
-    return path[i] == '\0';
-}
-
-static bool user_exec_path_supported(const char *path)
+static bool user_path_is_proc_self(const char *path)
 {
     static const char proc_exe[] = "/proc/self/exe";
-    static const char bin_prefix[] = "/bin/";
     size_t i;
 
     if (path == NULL)
         return false;
     for (i = 0U; proc_exe[i] != '\0'; i++) {
         if (path[i] != proc_exe[i])
-            break;
-    }
-    if (proc_exe[i] == '\0' && path[i] == '\0')
-        return true;
-    for (i = 0U; bin_prefix[i] != '\0'; i++) {
-        if (path[i] != bin_prefix[i])
             return false;
     }
-    return path[i] != '\0';
+    return path[i] == '\0';
 }
 
 static struct user_process *user_process_alloc_slot(void)
@@ -339,6 +321,8 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     child->signal.saved_blocked = 0U;
     child->fs_base = (flags & CLONE_SETTLS) != 0U ? tls : parent->fs_base;
     child->ctid_ptr = (flags & CLONE_CHILD_CLEARTID) != 0U ? child_tidptr : 0U;
+    child->image = parent->image;
+    child->image_size = parent->image_size;
     if (!user_space_clone(&child->table)) {
         if (child->table.root_pa != 0U)
             (void)user_space_destroy_clone(&child->table);
@@ -483,6 +467,8 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
     struct trap_frame *frame = (struct trap_frame *)frame_ptr;
     struct km_pgtable old_table;
     struct km_pgtable new_table;
+    const uint8_t *image = NULL;
+    uint64_t image_size = 0U;
     uint64_t entry = 0U;
     uint64_t phdr = 0U;
     uint64_t rsp = 0U;
@@ -491,10 +477,20 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
     (void)dirfd;
     (void)flags;
     current = process;
-    if (current == NULL || frame == NULL || argv == NULL || envp == NULL)
+    if (current == NULL || frame == NULL || argv == NULL || envp == NULL ||
+        path == NULL)
         return -EINVAL;
-    if (!user_exec_path_supported(path))
-        return -ENOENT;
+    if (user_path_is_proc_self(path)) {
+        image = current->image;
+        image_size = current->image_size;
+    } else {
+        int rc = ramfs_get_file(path, &image, &image_size);
+
+        if (rc < 0)
+            return rc;
+    }
+    if (image == NULL || image_size == 0U)
+        return -ENOEXEC;
 
     old_table = current->table;
     if (!user_space_create(&new_table))
@@ -502,12 +498,7 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
 
     /* Temporarily point the user-space helpers at the fresh table. */
     user_space_set_table(&new_table);
-    if (!elf_load_user_image(user_path_is_usertest(path)
-                                 ? user_elf_start
-                                 : busybox_elf_start,
-                             (size_t)((user_path_is_usertest(path)
-                                           ? user_elf_end - user_elf_start
-                                           : busybox_elf_end - busybox_elf_start)),
+    if (!elf_load_user_image(image, (size_t)image_size,
                              &entry, &phdr, &phnum) ||
         !user_stack_build((const char *const *)argv,
                           (const char *const *)envp, entry, phdr, phnum,
@@ -518,6 +509,8 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
     }
 
     current->table = new_table;
+    current->image = image;
+    current->image_size = image_size;
     ramfs_fd_table_close_cloexec(current->fds);
     current->fs_base = 0U;
     current->policy.robust_list = 0U;

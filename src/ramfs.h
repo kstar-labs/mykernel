@@ -17,6 +17,7 @@ struct ramfs_fd {
 };
 
 void ramfs_init(void);
+int ramfs_get_file(const char *path, const uint8_t **data, uint64_t *size);
 void ramfs_fd_table_init(struct ramfs_fd *fds);
 /* fork 语义：复制 fd 表项并共享 open file description。 */
 void ramfs_fd_table_copy(struct ramfs_fd *dst, const struct ramfs_fd *src);

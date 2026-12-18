@@ -238,6 +238,24 @@ void ramfs_set_active_fds(struct ramfs_fd *fds)
     g_active_fds = fds != NULL ? fds : g_boot_fds;
 }
 
+int ramfs_get_file(const char *path, const uint8_t **data, uint64_t *size)
+{
+    const struct ramfs_node *node;
+
+    if (path == NULL || data == NULL || size == NULL)
+        return -RAMFS_ENOENT;
+    node = ramfs_lookup(path);
+    if (node == NULL)
+        return -RAMFS_ENOENT;
+    if (node->type != RAMFS_FILE)
+        return -RAMFS_EISDIR;
+    if (node->data == NULL || node->size == 0U)
+        return -RAMFS_ENOENT;
+    *data = node->data;
+    *size = node->size;
+    return 0;
+}
+
 void ramfs_init(void)
 {
     ramfs_fd_table_init(g_boot_fds);
