@@ -5,8 +5,10 @@
 #include "ks.h"
 
 #include "delay.h"
+#include "km.h"
 #include "kb.h"
 #include "kt.h"
+#include "user_space.h"
 
 static uint64_t g_fs_base = 0x400800ULL;
 
@@ -72,6 +74,64 @@ static int port_log_write(const char *buf, uint64_t len)
     return (int)len;
 }
 
+static int64_t port_file_write(int fd, const void *kbuf, uint64_t len)
+{
+    const char *buf = (const char *)kbuf;
+
+    if (fd != 1 && fd != 2)
+        return -EBADF;
+    if (buf == NULL)
+        return -EFAULT;
+    for (uint64_t i = 0U; i < len; i++)
+        kb_debug_putc(buf[i]);
+    return (int64_t)len;
+}
+
+static int port_copy_from_user(void *kdst, const void *usrc, uint64_t len)
+{
+    return user_space_copy_from_user(kdst, usrc, (size_t)len) ? 0 : -1;
+}
+
+static int port_copy_to_user(void *udst, const void *ksrc, uint64_t len)
+{
+    return user_space_copy_to_user(udst, ksrc, (size_t)len) ? 0 : -1;
+}
+
+static int port_copy_string_from_user(const char *usrc, char *kdst,
+                                      int maxlen)
+{
+    return user_space_copy_string_from_user(usrc, kdst, maxlen);
+}
+
+static int port_copy_string_to_user(const char *ksrc, char *udst,
+                                    int maxlen)
+{
+    return user_space_copy_string_to_user(ksrc, udst, maxlen);
+}
+
+static bool port_user_range_accessible(const void *uptr, uint64_t len)
+{
+    return user_space_range_accessible(uptr, (size_t)len);
+}
+
+static uint64_t port_page_size(void)
+{
+    return KM_PAGE_SIZE;
+}
+
+static const struct ks_host_memory_ops g_memory_ops = {
+    .copy_from_user = port_copy_from_user,
+    .copy_to_user = port_copy_to_user,
+    .copy_string_from_user = port_copy_string_from_user,
+    .copy_string_to_user = port_copy_string_to_user,
+    .user_range_accessible = port_user_range_accessible,
+    .page_size = port_page_size,
+};
+
+static const struct ks_host_file_ops g_file_ops = {
+    .write = port_file_write,
+};
+
 static const struct ks_host_task_ops g_task_ops = {
     .current_pid = port_current_pid,
     .current_tid = port_current_tid,
@@ -103,6 +163,8 @@ static const struct ks_host_log_ops g_log_ops = {
 
 void ks_port_init(void)
 {
+    ks_set_memory_ops(&g_memory_ops);
+    ks_set_file_ops(&g_file_ops);
     ks_set_task_ops(&g_task_ops);
     ks_set_system_ops(&g_system_ops);
     ks_set_log_ops(&g_log_ops);
