@@ -192,6 +192,110 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── mm test ─────────────────────────────────────────────────────── */
+
+static void run_mm_test(void)
+{
+    static const char hello[] = "/hello";
+    static const char expected[] = "hello from rootfs\n";
+    static const char ok[] = "mm-ok\n";
+    static const char fail[] = "mm-failed\n";
+    unsigned long brk0;
+    unsigned long brk1;
+    unsigned long page;
+    unsigned long file_page;
+    unsigned long moved;
+    unsigned long shrunk;
+    unsigned char *mem;
+    unsigned char *file_mem;
+    int fd;
+
+    brk0 = (unsigned long)syscall1(12, 0);
+    if (brk0 == 0)
+        goto fail;
+    brk1 = (unsigned long)syscall1(12, (long)(brk0 + 4096U));
+    if (brk1 != brk0 + 4096U)
+        goto fail;
+    *(volatile unsigned char *)brk0 = 0x5AU;
+    if (*(volatile unsigned char *)brk0 != 0x5AU)
+        goto fail;
+    if ((unsigned long)syscall1(12, (long)brk0) != brk0)
+        goto fail;
+
+    page = (unsigned long)syscall6(9, 0, 4096, 3, 0x22, -1, 0);
+    if ((long)page < 0)
+        goto fail;
+    mem = (unsigned char *)page;
+    mem[0] = 0x11U;
+    mem[4095] = 0x22U;
+    if (mem[0] != 0x11U || mem[4095] != 0x22U)
+        goto fail;
+    if (syscall3(10, (long)page, 4096, 1) != 0) /* mprotect PROT_READ */
+        goto fail;
+    if (mem[0] != 0x11U || mem[4095] != 0x22U)
+        goto fail;
+    if (syscall3(10, (long)page, 4096, 3) != 0)
+        goto fail;
+    if (mem[0] != 0x11U || mem[4095] != 0x22U)
+        goto fail;
+    if (syscall3(10, (long)page, 4096, 0) != 0) /* mprotect PROT_NONE */
+        goto fail;
+    if (syscall3(10, (long)page, 4096, 3) != 0)
+        goto fail;
+    if (mem[0] != 0U || mem[4095] != 0U)
+        goto fail;
+
+    fd = (int)syscall3(2, (long)hello, 0, 0);
+    if (fd < 0)
+        goto fail;
+    file_page = (unsigned long)syscall6(9, 0, 4096, 1, 2, fd, 0);
+    if ((long)file_page < 0)
+        goto fail_close_fd;
+    file_mem = (unsigned char *)file_page;
+    for (int i = 0; i < 18; i++) {
+        if (file_mem[i] != (unsigned char)expected[i]) {
+            (void)syscall2(11, (long)file_page, 4096);
+            goto fail_close_fd;
+        }
+    }
+    if (syscall2(11, (long)file_page, 4096) != 0)
+        goto fail_close_fd;
+    if (syscall1(3, fd) != 0)
+        goto fail;
+
+    page = (unsigned long)syscall6(9, 0, 4096, 3, 0x22, -1, 0);
+    if ((long)page < 0)
+        goto fail;
+    mem = (unsigned char *)page;
+    mem[0] = 0x33U;
+    moved = (unsigned long)syscall5(25, (long)page, 4096, 8192, 1, 0);
+    if ((long)moved < 0)
+        goto fail;
+    mem = (unsigned char *)moved;
+    if (mem[0] != 0x33U)
+        goto fail;
+    mem[4096] = 0x44U;
+    if (mem[4096] != 0x44U)
+        goto fail;
+    shrunk = (unsigned long)syscall5(25, (long)moved, 8192, 4096, 1, 0);
+    if ((long)shrunk < 0)
+        goto fail;
+    mem = (unsigned char *)shrunk;
+    if (mem[0] != 0x33U)
+        goto fail;
+    if (syscall2(11, (long)shrunk, 4096) != 0)
+        goto fail;
+
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+
+fail_close_fd:
+    (void)syscall1(3, fd);
+fail:
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
 /* ── pty test ────────────────────────────────────────────────────── */
 
 static void run_pty_test(void)
@@ -859,6 +963,8 @@ int user_test_main(int argc, char **argv)
         run_sigmask_test();
     else if (argc > 1 && string_equal(argv[1], "pty"))
         run_pty_test();
+    else if (argc > 1 && string_equal(argv[1], "mm"))
+        run_mm_test();
     else if (argc > 1 && string_equal(argv[1], "self-ok"))
         run_self_ok();
     else
