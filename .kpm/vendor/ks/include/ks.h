@@ -7362,6 +7362,29 @@ static int hostfs_open_flags_from_user(int flags)
 #endif
 }
 
+#define HOSTFS_RLIMIT_NOFILE 7U
+
+static bool hostfs_fd_over_nofile(int64_t fd)
+{
+    struct ks_host_task_policy *policy;
+
+    if (fd < 0)
+        return false;
+    policy = ks_task_policy();
+    if (policy == NULL)
+        return false;
+    return (uint64_t)fd >= policy->rlimits[HOSTFS_RLIMIT_NOFILE].cur;
+}
+
+static int64_t hostfs_close_if_over_nofile(int64_t fd)
+{
+    if (!hostfs_fd_over_nofile(fd))
+        return fd;
+    if (g_file_ops != NULL && g_file_ops->close != NULL)
+        (void)g_file_ops->close((int)fd);
+    return -EMFILE;
+}
+
 static int hostfs_stat_to_user(const struct ks_host_stat *hs, void *ubuf)
 {
     struct kernel_stat kst;
@@ -7536,7 +7559,7 @@ void openat_handler(uint64_t regs[6], task_t *current)
             mode &= ~(int)policy->umask;
     }
     rc = g_file_ops->openat((int)(int32_t)regs[0], path, flags, mode);
-    regs[0] = (uint64_t)rc;
+    regs[0] = (uint64_t)hostfs_close_if_over_nofile(rc);
 }
 
 void close_handler(uint64_t regs[6], task_t *current)
@@ -7806,7 +7829,8 @@ void dup_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    regs[0] = (uint64_t)g_file_ops->dup((int)(int32_t)regs[0]);
+    regs[0] = (uint64_t)hostfs_close_if_over_nofile(
+        g_file_ops->dup((int)(int32_t)regs[0]));
 }
 
 void dup3_handler(uint64_t regs[6], task_t *current)
@@ -7819,6 +7843,10 @@ void dup3_handler(uint64_t regs[6], task_t *current)
     /* Linux dup3 accepts only O_CLOEXEC in flags and rejects oldfd==newfd. */
     if ((flags & ~KS_O_CLOEXEC) != 0 || oldfd == newfd) {
         regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
+    if (hostfs_fd_over_nofile(newfd)) {
+        regs[0] = (uint64_t)(int64_t)-EBADF;
         return;
     }
     if (g_file_ops == NULL || g_file_ops->dup3 == NULL) {
@@ -8095,13 +8123,18 @@ void pwrite64_handler(uint64_t regs[6], task_t *current)
 
 void fcntl_handler(uint64_t regs[6], task_t *current)
 {
+    int cmd = (int)(int32_t)regs[1];
+    int64_t rc;
+
     (void)current;
     if (g_file_ops == NULL || g_file_ops->fcntl == NULL) {
         hostfs_enosys(regs);
         return;
     }
-    regs[0] = (uint64_t)g_file_ops->fcntl((int)(int32_t)regs[0],
-                                          (int)(int32_t)regs[1], regs[2]);
+    rc = g_file_ops->fcntl((int)(int32_t)regs[0], cmd, regs[2]);
+    if (cmd == KS_F_DUPFD || cmd == KS_F_DUPFD_CLOEXEC)
+        rc = hostfs_close_if_over_nofile(rc);
+    regs[0] = (uint64_t)rc;
 }
 
 void pipe2_handler(uint64_t regs[6], task_t *current)
@@ -8127,6 +8160,14 @@ void pipe2_handler(uint64_t regs[6], task_t *current)
     rc = g_file_ops->pipe2(kfds, flags);
     if (rc < 0) {
         regs[0] = (uint64_t)rc;
+        return;
+    }
+    if (hostfs_fd_over_nofile(kfds[0]) || hostfs_fd_over_nofile(kfds[1])) {
+        if (g_file_ops->close != NULL) {
+            (void)g_file_ops->close(kfds[0]);
+            (void)g_file_ops->close(kfds[1]);
+        }
+        regs[0] = (uint64_t)(int64_t)-EMFILE;
         return;
     }
     if (copy_to_user_bytes(kfds, ufds, sizeof(kfds)) < 0) {
@@ -8861,8 +8902,8 @@ void epoll_create1_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    regs[0] = (uint64_t)g_file_ops->epoll_create1(
-        (int)(int32_t)regs[0]);
+    regs[0] = (uint64_t)hostfs_close_if_over_nofile(
+        g_file_ops->epoll_create1((int)(int32_t)regs[0]));
 }
 
 void epoll_ctl_handler(uint64_t regs[6], task_t *current)
@@ -8949,8 +8990,8 @@ void eventfd2_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    regs[0] = (uint64_t)g_file_ops->eventfd2((uint32_t)regs[0],
-                                             (int)(int32_t)regs[1]);
+    regs[0] = (uint64_t)hostfs_close_if_over_nofile(
+        g_file_ops->eventfd2((uint32_t)regs[0], (int)(int32_t)regs[1]));
 }
 
 void chmod_handler(uint64_t regs[6], task_t *current, bool at)
@@ -9075,6 +9116,7 @@ void umount2_handler(uint64_t regs[6], task_t *current)
 #undef HOSTFS_PATH_MAX
 #undef HOSTFS_POLL_MAX
 #undef HOSTFS_READLINK_MAX
+#undef HOSTFS_RLIMIT_NOFILE
 #undef HOSTFS_SELECT_MAX_FDS
 #undef HOSTFS_SELECT_SET_BYTES
 
