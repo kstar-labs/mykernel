@@ -3,6 +3,7 @@
 extern char user_elf_start[];
 extern char user_elf_end[];
 #include "memory.h"
+#include "cpu.h"
 #include "ks_port.h"
 #include "user_loader.h"
 #include "kt_demo.h"
@@ -24,6 +25,7 @@ void kb_payload_entry(const struct kb_boot_info *boot)
         kb_system_poweroff();
     }
     kb_debug_puts("mykernel: kb boot ok\n");
+    mykernel_cpu_enable_sse();
     kb_debug_puts("elf: embedded test image bytes=");
     kb_debug_hex64((uint64_t)(user_elf_end - user_elf_start));
     kb_debug_puts("\n");
