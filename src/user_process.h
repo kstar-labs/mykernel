@@ -7,6 +7,8 @@ struct kt_task;
 struct ks_host_task_policy;
 struct ks_host_signal_state;
 
+#define USER_CWD_MAX 128U
+
 /* One-time per-CPU user-mode setup after the IDT/task subsystem is ready. */
 void user_process_init(void);
 
@@ -47,6 +49,8 @@ void user_process_signal_saved_mask_set(uint64_t mask);
 uint32_t user_process_process_count(void);
 uint64_t user_process_current_fs_base(void);
 int user_process_set_fs_base(uint64_t base);
+const char *user_process_current_cwd(void);
+int user_process_chdir(const char *path);
 
 /* Process termination; invoked from the ks exit_current host op. */
 void user_process_exit(int status);

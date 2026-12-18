@@ -31,6 +31,7 @@ extern char busybox_elf_end[];
 struct user_process {
     struct km_pgtable table;
     uint64_t fs_base;
+    char cwd[USER_CWD_MAX];
     uint32_t pid;
     uint32_t ppid;
     uint32_t uid;
@@ -89,6 +90,32 @@ struct ks_host_task_policy *user_process_task_policy(void)
     struct user_process *process = user_process_current();
 
     return process != NULL ? &process->policy : NULL;
+}
+
+const char *user_process_current_cwd(void)
+{
+    struct user_process *process = user_process_current();
+
+    if (process == NULL || process->cwd[0] == '\0')
+        return "/";
+    return process->cwd;
+}
+
+int user_process_chdir(const char *path)
+{
+    struct user_process *process = user_process_current();
+    uint32_t i;
+
+    if (process == NULL || path == NULL)
+        return -EINVAL;
+    for (i = 0U; i < USER_CWD_MAX; i++) {
+        if (path[i] == '\0') {
+            for (uint32_t j = 0U; j <= i; j++)
+                process->cwd[j] = path[j];
+            return 0;
+        }
+    }
+    return -ENAMETOOLONG;
 }
 
 static struct user_ext *user_ext_of_task(const struct kt_task *task)
@@ -181,6 +208,8 @@ int user_process_run_init(void)
 
     user_space_get_table(&process->table);
     process->fs_base = 0U;
+    process->cwd[0] = '/';
+    process->cwd[1] = '\0';
     process->pid = 0U;
     process->ppid = 1U;
     process->used = true;
@@ -298,8 +327,6 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     child->pgid = parent->pgid;
     child->sid = parent->sid;
     child->ngroups = parent->ngroups;
-    for (uint32_t i = 0U; i < parent->ngroups; i++)
-        child->groups[i] = parent->groups[i];
     child->policy = parent->policy;
     child->policy.pdeathsig = 0U;
     child->policy.robust_list = 0U;
@@ -320,6 +347,13 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     child->signal.blocked = child->signal_mask;
     child->signal.saved_blocked = 0U;
     child->fs_base = (flags & CLONE_SETTLS) != 0U ? tls : parent->fs_base;
+    for (uint32_t i = 0U; i < parent->ngroups; i++)
+        child->groups[i] = parent->groups[i];
+    for (uint32_t i = 0U; i < USER_CWD_MAX; i++) {
+        child->cwd[i] = parent->cwd[i];
+        if (parent->cwd[i] == '\0')
+            break;
+    }
     child->ctid_ptr = (flags & CLONE_CHILD_CLEARTID) != 0U ? child_tidptr : 0U;
     child->image = parent->image;
     child->image_size = parent->image_size;
@@ -474,7 +508,6 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
     uint64_t rsp = 0U;
     uint16_t phnum = 0U;
 
-    (void)dirfd;
     (void)flags;
     current = process;
     if (current == NULL || frame == NULL || argv == NULL || envp == NULL ||
@@ -484,7 +517,7 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
         image = current->image;
         image_size = current->image_size;
     } else {
-        int rc = ramfs_get_file(path, &image, &image_size);
+        int rc = ramfs_get_file_at(dirfd, path, &image, &image_size);
 
         if (rc < 0)
             return rc;
