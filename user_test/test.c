@@ -192,6 +192,101 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── mount / umount2 test ────────────────────────────────────────── */
+
+static void run_mount_test(void)
+{
+    static const char source[] = "/bin";
+    static const char target[] = "/mnt";
+    static const char fstype[] = "ramfs";
+    static const char ext4[] = "ext4";
+    static const char target_sh[] = "/mnt/sh";
+    static const char ok[] = "mount-ok\n";
+    static const char fail[] = "mount-failed\n";
+    int fd;
+
+    if (syscall5(165, (long)source, (long)target, (long)fstype,
+                 0, 0) != 0)
+        goto fail;
+    if (syscall5(165, (long)source, (long)target, (long)fstype,
+                 0, 0) != -16) /* already mounted */
+        goto fail_umount;
+    fd = (int)syscall3(2, (long)target_sh, 0, 0);
+    if (fd < 0)
+        goto fail_umount;
+    if (syscall2(166, (long)target, 0) != -16) /* busy */
+        goto fail_close;
+    if (syscall1(3, fd) != 0)
+        goto fail_umount;
+    if (syscall2(166, (long)target, 0) != 0)
+        goto fail;
+    if (syscall3(2, (long)target_sh, 0, 0) != -2) /* ENOENT */
+        goto fail;
+    if (syscall5(165, (long)source, (long)target, (long)ext4,
+                 0, 0) != -19) /* ENODEV */
+        goto fail;
+    if (syscall5(165, (long)source, (long)target, (long)fstype,
+                 0x1000, 0) != -22) /* unsupported flags */
+        goto fail;
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+
+fail_close:
+    (void)syscall1(3, fd);
+fail_umount:
+    (void)syscall2(166, (long)target, 0);
+fail:
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
+/* ── futex test ──────────────────────────────────────────────────── */
+
+static void run_futex_test(void)
+{
+    static const char ok[] = "futex-ok\n";
+    static const char fail[] = "futex-failed\n";
+    volatile unsigned int word = 0U;
+    struct timespec timeout;
+    struct timespec delay;
+    int status = 0;
+    long pid;
+    long rc;
+
+    if (syscall4(202, (long)&word, 0, 1, 0) != -11) /* EAGAIN */
+        goto fail;
+    if (syscall3(202, (long)&word, 1, 1) != 0) /* no waiters */
+        goto fail;
+    timeout.tv_sec = 0;
+    timeout.tv_nsec = 1000000; /* 1 ms */
+    if (syscall4(202, (long)&word, 0, 0, (long)&timeout) != -110)
+        goto fail; /* ETIMEDOUT */
+
+    pid = syscall0(57);
+    if (pid == 0) {
+        delay.tv_sec = 0;
+        delay.tv_nsec = 50000000; /* 50 ms */
+        (void)syscall2(35, (long)&delay, 0);
+        (void)syscall3(202, (long)&word, 1, 1);
+        exit_now(0);
+    }
+    if (pid < 0)
+        goto fail;
+    timeout.tv_sec = 1;
+    timeout.tv_nsec = 0;
+    rc = syscall4(202, (long)&word, 0, 0, (long)&timeout);
+    if (rc != 0)
+        goto fail;
+    if (syscall4(61, pid, (long)&status, 0, 0) != pid)
+        goto fail;
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+
+fail:
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
 /* ── mm test ─────────────────────────────────────────────────────── */
 
 static void run_mm_test(void)
@@ -972,6 +1067,10 @@ int user_test_main(int argc, char **argv)
         run_pty_test();
     else if (argc > 1 && string_equal(argv[1], "mm"))
         run_mm_test();
+    else if (argc > 1 && string_equal(argv[1], "futex"))
+        run_futex_test();
+    else if (argc > 1 && string_equal(argv[1], "mount"))
+        run_mount_test();
     else if (argc > 1 && string_equal(argv[1], "self-ok"))
         run_self_ok();
     else
