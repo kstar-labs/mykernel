@@ -7,6 +7,9 @@ arch = "x86_64"
 platform = "qemu-q35"
 boot = "multiboot1"
 
+[config]
+SMP = "4"
+
 [toolchain]
 cc = "cc"
 ar = "ar"
@@ -21,7 +24,7 @@ cflags = [
   "-fno-pic", "-fno-pie", "-mcmodel=small", "-mno-red-zone",
   "-mno-mmx", "-mno-sse", "-mno-sse2", "-mno-80387",
   "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-nostdinc",
-  "-DKB_CONFIG_DEBUG=1", "-MMD", "-MP",
+  "-DKB_CONFIG_DEBUG=1", "-DKB_CONFIG_CPU_COUNT=$(SMP)", "-MMD", "-MP",
 ]
 
 [[compile_group]]
@@ -47,7 +50,7 @@ format = "binary"
 [commands]
 run = [
   "qemu-system-x86_64", "-machine", "q35", "-accel", "tcg",
-  "-cpu", "max", "-smp", "1", "-m", "256M",
+  "-cpu", "max", "-smp", "4", "-m", "256M",
   "-display", "none", "-monitor", "none", "-no-reboot",
   "-serial", "stdio", "-kernel", "build/hello.bin",
 ]

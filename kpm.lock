@@ -10,7 +10,7 @@ name = "x86_64-qemu-q35-multiboot1"
 arch = "x86_64"
 platform = "qemu-q35"
 boot = "multiboot1"
-config_hash = "7c9ebab8728e6ebe7dbcd80b4809ad3c41e37d4d6925988d860c8e754182e969"
+config_hash = "820cdca43d428fefe9002e382c20ae1f9bc6225ba9a9f2c54e9380dad56a82af"
 
 [[package]]
 name = "kb"
