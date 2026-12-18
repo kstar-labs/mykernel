@@ -20,6 +20,7 @@
 #include "smp.h"
 #include "user_loader.h"
 #include "user_mode.h"
+#include "user_process.h"
 #include "user_space.h"
 
 static volatile uint64_t g_worker_cpus;
@@ -81,7 +82,14 @@ static void controller_entry(void *arg)
     }
     kb_debug_puts("kt: kt demo complete\n");
     kb_debug_puts("kt: entering embedded user ELF\n");
-    mykernel_enter_user(user_loader_entry(), user_loader_rsp());
+    {
+        int status = user_process_run_init();
+
+        kb_debug_puts("ks: user exit status=");
+        kb_debug_hex64((uint64_t)(uint32_t)status);
+        kb_debug_puts("\n");
+        kb_system_poweroff();
+    }
 }
 
 KT_NORETURN void mykernel_idle_loop(void)
@@ -131,6 +139,7 @@ void mykernel_kt_start(const struct kb_boot_info *boot)
 
     mykernel_kt_bind_cpu(0U);
     mykernel_idt_init();
+    user_mode_init();
     mykernel_lapic_init();
     kt_time_init_bsp();
     kt_task_init_boot();

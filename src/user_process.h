@@ -1,0 +1,29 @@
+#ifndef MYKERNEL_USER_PROCESS_H
+#define MYKERNEL_USER_PROCESS_H
+
+#include "ktypes.h"
+
+struct kt_task;
+
+/* One-time per-CPU user-mode setup after the IDT/task subsystem is ready. */
+void user_process_init(void);
+
+/* Create the initial user task and block until it exits. */
+int user_process_run_init(void);
+
+/* Hook called by the kt port before the architecture context switch. */
+void user_process_context_switch(struct kt_task *prev, struct kt_task *next);
+
+/* Current-task queries used by the ks host port. */
+bool user_process_current_is_user(void);
+uint32_t user_process_current_pid(void);
+uint32_t user_process_current_tid(void);
+uint32_t user_process_current_ppid(void);
+uint32_t user_process_process_count(void);
+uint64_t user_process_current_fs_base(void);
+int user_process_set_fs_base(uint64_t base);
+
+/* Process termination; invoked from the ks exit_current host op. */
+void user_process_exit(int status);
+
+#endif /* MYKERNEL_USER_PROCESS_H */

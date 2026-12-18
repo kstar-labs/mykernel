@@ -6,10 +6,12 @@
 #include "kt.h"
 #include "lapic.h"
 #include "smp.h"
+#include "user_process.h"
 
 #define IA32_GS_BASE 0xC0000101U
 
 extern void kt_task_entry_trampoline(void);
+extern void mykernel_context_switch(struct kt_task *prev, struct kt_task *next);
 
 static inline void write_gs_base(uintptr_t base)
 {
@@ -60,6 +62,12 @@ void kt_port_task_init_context(struct kt_task *task)
     *--sp = 0U; /* r14 */
     *--sp = 0U; /* r15 */
     task->sp = (uint64_t)(uintptr_t)sp;
+}
+
+void kt_port_context_switch(struct kt_task *prev, struct kt_task *next)
+{
+    user_process_context_switch(prev, next);
+    mykernel_context_switch(prev, next);
 }
 
 void kt_port_send_resched_ipi(uint32_t cpu_index)

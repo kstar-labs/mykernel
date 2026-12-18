@@ -20,3 +20,12 @@ void mykernel_load_cr3(uint64_t root_pa)
 {
     __asm__ volatile("mov %0, %%cr3" : : "r"(root_pa) : "memory");
 }
+
+void mykernel_set_fs_base(uint64_t base)
+{
+    uint32_t low = (uint32_t)base;
+    uint32_t high = (uint32_t)(base >> 32);
+
+    __asm__ volatile("wrmsr" : : "a"(low), "d"(high), "c"(0xC0000100U)
+                     : "memory");
+}

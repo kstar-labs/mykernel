@@ -3,7 +3,6 @@
 
 #include "ktypes.h"
 
-/* Enter the prepared user image in the prepared user page table. */
-void mykernel_enter_user(uint64_t entry, uint64_t user_rsp) __attribute__((noreturn));
+void user_mode_init(void);
 
 #endif /* MYKERNEL_USER_MODE_H */
