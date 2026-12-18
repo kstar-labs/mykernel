@@ -595,6 +595,7 @@ struct ks_host_signal_state {
 
 #define KS_RLIMIT_COUNT  16U
 #define KS_TASK_NAME_LEN 16U
+#define KS_TASK_GROUPS_MAX 32U
 
 struct ks_host_rlimit {
     uint64_t cur;
@@ -632,6 +633,11 @@ struct ks_host_task_ops {
     int (*getpgid)(int pid, uint32_t *pgid);
     int (*getsid)(int pid, uint32_t *sid);
     int (*setsid)(uint32_t *sid);
+
+    /* 补充组。getgroups 最多填 capacity 个组并写 *count；成功后返回 0。
+       setgroups 的权限检查（euid==0）由库保留，宿主只保存状态。 */
+    int (*getgroups)(uint32_t *groups, uint32_t capacity, uint32_t *count);
+    int (*setgroups)(const uint32_t *groups, uint32_t count);
 
     /* 当前任务所在的 Linux 用户态上下文；供 tracing 门控使用。 */
     bool (*current_is_user_process)(void);
@@ -1062,6 +1068,8 @@ int ks_setpgid(int pid, int pgid);
 int ks_getpgid(int pid, uint32_t *pgid);
 int ks_getsid(int pid, uint32_t *sid);
 int ks_setsid(uint32_t *sid);
+int ks_getgroups(uint32_t *groups, uint32_t capacity, uint32_t *count);
+int ks_setgroups(const uint32_t *groups, uint32_t count);
 bool ks_current_is_user_process(void);
 uint32_t ks_process_count(void);
 uint64_t ks_current_fs_base(void);
@@ -5561,6 +5569,20 @@ int ks_setsid(uint32_t *sid)
     return g_task_ops->setsid(sid);
 }
 
+int ks_getgroups(uint32_t *groups, uint32_t capacity, uint32_t *count)
+{
+    if (g_task_ops == NULL || g_task_ops->getgroups == NULL)
+        return -ENOSYS;
+    return g_task_ops->getgroups(groups, capacity, count);
+}
+
+int ks_setgroups(const uint32_t *groups, uint32_t count)
+{
+    if (g_task_ops == NULL || g_task_ops->setgroups == NULL)
+        return -ENOSYS;
+    return g_task_ops->setgroups(groups, count);
+}
+
 bool ks_current_is_user_process(void)
 {
     if (g_task_ops != NULL && g_task_ops->current_is_user_process != NULL)
@@ -6622,11 +6644,65 @@ void tgkill_handler(uint64_t regs[6])
     regs[0] = (uint64_t)rc;
 }
 
-void syscall_groups_handler(uint64_t syscall_num, uint64_t regs[6], task_t *task)
+void syscall_groups_handler(uint64_t syscall_num, uint64_t regs[6],
+                            task_t *task)
 {
-    (void)syscall_num;
     (void)task;
-    host_core_enosys(regs);
+    if (syscall_num == LINUX_SYS_GETGROUPS) {
+        uint32_t groups[KS_TASK_GROUPS_MAX];
+        uint32_t count = 0U;
+        int size = (int)(int32_t)regs[0];
+        int rc;
+
+        if (size < 0) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+        rc = ks_getgroups(groups, KS_TASK_GROUPS_MAX, &count);
+        if (rc < 0) {
+            regs[0] = (uint64_t)(int64_t)rc;
+            return;
+        }
+        if (size == 0) {
+            regs[0] = (uint64_t)count;
+            return;
+        }
+        if ((uint32_t)size < count) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+        if (count > 0U &&
+            copy_to_user_bytes(groups, (void *)(uintptr_t)regs[1],
+                               (uint64_t)count * sizeof(uint32_t)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        regs[0] = (uint64_t)count;
+        return;
+    }
+
+    {
+        int size = (int)(int32_t)regs[0];
+        uint32_t groups[KS_TASK_GROUPS_MAX];
+        int rc;
+
+        if (size < 0 || (uint32_t)size > KS_TASK_GROUPS_MAX) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+        if (ks_current_euid() != 0U) {
+            regs[0] = (uint64_t)(int64_t)-EPERM;
+            return;
+        }
+        if (size > 0 &&
+            copy_from_user_bytes((const void *)(uintptr_t)regs[1], groups,
+                                 (uint64_t)size * sizeof(uint32_t)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        rc = ks_setgroups(groups, (uint32_t)size);
+        regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
+    }
 }
 
 #define HOST_RLIMIT_NOFILE 7

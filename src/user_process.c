@@ -32,6 +32,7 @@ extern void mykernel_enter_user_frame(struct trap_frame *frame,
 #define ENOSYS 38
 
 #define USER_MAX_PROCESSES 8U
+#define USER_MAX_GROUPS 32U
 #define USER_STACK_PAGE_SIZE 4096U
 
 struct user_process {
@@ -45,6 +46,8 @@ struct user_process {
     uint32_t egid;
     uint32_t pgid;
     uint32_t sid;
+    uint32_t ngroups;
+    uint32_t groups[USER_MAX_GROUPS];
     bool used;
     bool exited;
     bool has_child;
@@ -257,6 +260,9 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     child->egid = parent->egid;
     child->pgid = parent->pgid;
     child->sid = parent->sid;
+    child->ngroups = parent->ngroups;
+    for (uint32_t i = 0U; i < parent->ngroups; i++)
+        child->groups[i] = parent->groups[i];
     child->fs_base = (flags & CLONE_SETTLS) != 0U ? tls : parent->fs_base;
     child->ctid_ptr = (flags & CLONE_CHILD_CLEARTID) != 0U ? child_tidptr : 0U;
     child->child_slot = -1;
@@ -590,6 +596,38 @@ int user_process_setsid(uint32_t *sid)
     current->pgid = current->pid;
     if (sid != NULL)
         *sid = current->sid;
+    return 0;
+}
+
+int user_process_getgroups(uint32_t *groups, uint32_t capacity,
+                           uint32_t *count)
+{
+    struct user_process *current = user_process_current();
+
+    if (current == NULL)
+        return -ESRCH;
+    if (capacity < current->ngroups)
+        return -EINVAL;
+    if (groups != NULL) {
+        for (uint32_t i = 0U; i < current->ngroups; i++)
+            groups[i] = current->groups[i];
+    }
+    if (count != NULL)
+        *count = current->ngroups;
+    return 0;
+}
+
+int user_process_setgroups(const uint32_t *groups, uint32_t count)
+{
+    struct user_process *current = user_process_current();
+
+    if (current == NULL)
+        return -ESRCH;
+    if (count > USER_MAX_GROUPS)
+        return -EINVAL;
+    for (uint32_t i = 0U; i < count; i++)
+        current->groups[i] = groups[i];
+    current->ngroups = count;
     return 0;
 }
 

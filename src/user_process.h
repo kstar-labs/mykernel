@@ -29,6 +29,9 @@ int user_process_setpgid(int pid, int pgid);
 int user_process_getpgid(int pid, uint32_t *pgid);
 int user_process_getsid(int pid, uint32_t *sid);
 int user_process_setsid(uint32_t *sid);
+int user_process_getgroups(uint32_t *groups, uint32_t capacity,
+                           uint32_t *count);
+int user_process_setgroups(const uint32_t *groups, uint32_t count);
 uint32_t user_process_process_count(void);
 uint64_t user_process_current_fs_base(void);
 int user_process_set_fs_base(uint64_t base);
