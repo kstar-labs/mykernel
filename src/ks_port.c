@@ -211,6 +211,7 @@ static const struct ks_host_task_ops g_task_ops = {
     .set_current_fs_base = port_set_fs_base,
     .current_cpu_times = port_cpu_times,
     .exit_current = port_exit_current,
+    .exit_current_signal = user_process_exit_signal,
     .yield_current = port_yield_current,
     .sleep_until_ns = port_sleep_until_ns,
     .clone_current = user_process_clone_current,

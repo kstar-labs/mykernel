@@ -50,6 +50,7 @@ struct user_process {
     struct kt_task_handle child_handle;
     struct kt_task_handle self_handle;
     uint64_t ctid_ptr;
+    int exit_signal;
 };
 
 struct user_ext {
@@ -387,6 +388,7 @@ int user_process_wait_child(int pid, int options, int *exit_code,
     uint64_t irq_flags;
     int status = 0;
     int child_pid;
+    int child_exit_signal = 0;
     bool ok;
 
     if (parent == NULL || !parent->has_child || parent->child_slot < 0 ||
@@ -408,6 +410,7 @@ int user_process_wait_child(int pid, int options, int *exit_code,
         return -ECHILD;
 
     if (child->used) {
+        child_exit_signal = child->exit_signal;
         (void)user_space_destroy_clone(&child->table);
         *child = (struct user_process){ 0 };
         *child_ext = (struct user_ext){ 0 };
@@ -419,7 +422,7 @@ int user_process_wait_child(int pid, int options, int *exit_code,
     if (exit_code != NULL)
         *exit_code = status;
     if (exit_signal != NULL)
-        *exit_signal = 0;
+        *exit_signal = child_exit_signal;
     if (utime_ns != NULL)
         *utime_ns = 0U;
     if (stime_ns != NULL)
@@ -469,6 +472,7 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
     current->table = new_table;
     current->fs_base = 0U;
     current->policy.robust_list = 0U;
+    current->exit_signal = 0;
     {
         for (uint32_t i = 0U; i < KS_NSIG; i++) {
             if (current->signal.actions[i].handler != KS_SIG_IGN)
@@ -853,7 +857,7 @@ int user_process_set_fs_base(uint64_t base)
     return 0;
 }
 
-void user_process_exit(int status)
+static void user_process_exit_common(int status, int exit_signal)
 {
     struct user_process *process = user_process_current();
 
@@ -865,8 +869,19 @@ void user_process_exit(int status)
         (void)user_space_copy_to_user((void *)(uintptr_t)process->ctid_ptr,
                                       &zero, sizeof(zero));
     }
+    process->exit_signal = exit_signal;
     process->exited = true;
     kt_port_irq_enable();
     kt_task_exit(status);
     __builtin_unreachable();
+}
+
+void user_process_exit(int status)
+{
+    user_process_exit_common(status, 0);
+}
+
+void user_process_exit_signal(int sig)
+{
+    user_process_exit_common(128 + sig, sig);
 }

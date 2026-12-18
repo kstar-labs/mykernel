@@ -49,6 +49,7 @@ int user_process_set_fs_base(uint64_t base);
 
 /* Process termination; invoked from the ks exit_current host op. */
 void user_process_exit(int status);
+void user_process_exit_signal(int sig);
 
 /* ks host ops: fork a real kt user task and wait for one child. */
 int user_process_clone_current(uint64_t flags, uint64_t child_stack,

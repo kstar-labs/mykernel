@@ -587,6 +587,8 @@ struct ks_host_signal_state {
     uint64_t pending_tid[KS_NSIG];
     uint64_t blocked;
     uint64_t saved_blocked;
+    uint64_t altstack_sp;
+    uint64_t altstack_size;
     uint64_t frame_sp;
     /* Library-maintained syscall restart info for SA_RESTART. */
     uint64_t restart_syscall_nr;
@@ -656,6 +658,10 @@ struct ks_host_task_ops {
 
     /* 退出当前任务。宿主必须实现且不能返回；返回会让库无法返回用户态。 */
     void (*exit_current)(int status);
+
+    /* 被默认信号动作终止时退出当前任务。未实现时库退回
+       exit_current(128 + sig)，但父进程 wait 无法看到 exit_signal。 */
+    void (*exit_current_signal)(int sig);
 
     /* 让出当前 CPU。成功返回 0，不支持返回负 errno。 */
     int (*yield_current)(void);
@@ -1085,6 +1091,7 @@ uint64_t ks_current_fs_base(void);
 int ks_set_current_fs_base(uint64_t fs_base);
 void ks_current_cpu_times(uint64_t *utime_ns, uint64_t *stime_ns);
 void ks_exit_current(int status);
+void ks_exit_current_signal(int sig);
 int ks_yield_current(void);
 int ks_sleep_until_ns(uint64_t deadline_ns);
 int ks_clone_current(uint64_t flags, uint64_t child_stack,
@@ -5639,6 +5646,15 @@ void ks_exit_current(int status)
         g_task_ops->exit_current(status);
 }
 
+void ks_exit_current_signal(int sig)
+{
+    if (g_task_ops != NULL && g_task_ops->exit_current_signal != NULL) {
+        g_task_ops->exit_current_signal(sig);
+        return;
+    }
+    ks_exit_current(128 + sig);
+}
+
 int ks_yield_current(void)
 {
     if (g_task_ops == NULL || g_task_ops->yield_current == NULL)
@@ -6394,7 +6410,7 @@ void deliver_pending_signals(task_t *t, trap_frame_t *frame)
     if (action->handler == SIG_DFL) {
         if (hostcore_signal_ignored_by_default(sig))
             return;
-        ks_exit_current(128 + sig);
+        ks_exit_current_signal(sig);
         return;
     }
 
@@ -6560,10 +6576,60 @@ void sigprocmask_handler(uint64_t regs[6], task_t *current)
     regs[0] = 0;
 }
 
+#define HOSTCORE_SS_ONSTACK 1
+#define HOSTCORE_SS_DISABLE 2
+
+struct hostcore_user_stack {
+    uint64_t ss_sp;
+    int32_t ss_flags;
+    uint32_t pad;
+    uint64_t ss_size;
+};
+
 void sigaltstack_handler(uint64_t regs[6], task_t *current)
 {
+    struct ks_host_signal_state *state = ks_signal_state();
+    struct hostcore_user_stack old;
+    struct hostcore_user_stack next;
+
     (void)current;
-    host_core_enosys(regs);
+    if (state == NULL) {
+        host_core_enosys(regs);
+        return;
+    }
+    old.ss_sp = state->altstack_sp;
+    old.ss_flags = state->altstack_size != 0U ? 0 : HOSTCORE_SS_DISABLE;
+    old.pad = 0U;
+    old.ss_size = state->altstack_size;
+
+    if (regs[1] != 0U &&
+        copy_to_user_bytes(&old, (void *)(uintptr_t)regs[1], sizeof(old)) < 0) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+    if (regs[0] != 0U) {
+        if (copy_from_user_bytes((const void *)(uintptr_t)regs[0], &next,
+                                 sizeof(next)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+        if ((next.ss_flags & HOSTCORE_SS_ONSTACK) != 0) {
+            regs[0] = (uint64_t)(int64_t)-EINVAL;
+            return;
+        }
+        if ((next.ss_flags & HOSTCORE_SS_DISABLE) != 0) {
+            state->altstack_sp = 0U;
+            state->altstack_size = 0U;
+        } else {
+            if (next.ss_sp == 0U || next.ss_size == 0U) {
+                regs[0] = (uint64_t)(int64_t)-EINVAL;
+                return;
+            }
+            state->altstack_sp = next.ss_sp;
+            state->altstack_size = next.ss_size;
+        }
+    }
+    regs[0] = 0U;
 }
 
 void sigpending_handler(uint64_t regs[6], task_t *current)
@@ -7092,6 +7158,8 @@ void syscall_personality_handler(uint64_t regs[6], task_t *task)
 #endif /* !KS_ENABLE_NATIVE_TASK */
 
 /* End of source-local macros. */
+#undef HOSTCORE_SS_DISABLE
+#undef HOSTCORE_SS_ONSTACK
 #undef HOST_EXEC_ARG_BUF_SIZE
 #undef HOST_EXEC_ENV_BUF_SIZE
 #undef HOST_EXEC_MAX_ARGC
