@@ -33,6 +33,14 @@ struct ramfs_node {
     uint64_t ino;
 };
 
+struct ramfs_ofd {
+    const struct ramfs_node *node;
+    uint64_t offset;
+    int flags;
+    uint32_t refs;
+    bool used;
+};
+
 static const char root_hello[] = "hello from rootfs\n";
 
 static struct ramfs_node g_nodes[] = {
@@ -53,6 +61,7 @@ static struct ramfs_node g_nodes[] = {
 
 static struct ramfs_fd g_boot_fds[RAMFS_MAX_FDS];
 static struct ramfs_fd *g_active_fds;
+static struct ramfs_ofd g_ofds[RAMFS_MAX_OFDS];
 
 static struct ramfs_fd *ramfs_fds(void)
 {
@@ -107,13 +116,53 @@ static const struct ramfs_node *ramfs_lookup(const char *path)
     return NULL;
 }
 
-static struct ramfs_fd *ramfs_get_fd(int fd)
+static struct ramfs_ofd *ramfs_ofd_alloc(const struct ramfs_node *node,
+                                         int flags)
+{
+    for (uint32_t i = 0U; i < RAMFS_MAX_OFDS; i++) {
+        if (g_ofds[i].used)
+            continue;
+        g_ofds[i] = (struct ramfs_ofd){ 0 };
+        g_ofds[i].used = true;
+        g_ofds[i].refs = 1U;
+        g_ofds[i].node = node;
+        g_ofds[i].flags = flags;
+        return &g_ofds[i];
+    }
+    return NULL;
+}
+
+static void ramfs_ofd_get(struct ramfs_ofd *ofd)
+{
+    if (ofd != NULL && ofd->used)
+        ofd->refs++;
+}
+
+static void ramfs_ofd_put(struct ramfs_ofd *ofd)
+{
+    if (ofd == NULL || !ofd->used)
+        return;
+    if (ofd->refs > 1U) {
+        ofd->refs--;
+        return;
+    }
+    *ofd = (struct ramfs_ofd){ 0 };
+}
+
+static struct ramfs_fd *ramfs_fd_slot(int fd)
 {
     struct ramfs_fd *fds = ramfs_fds();
 
     if (fd < 0 || (uint32_t)fd >= RAMFS_MAX_FDS || !fds[fd].used)
         return NULL;
     return &fds[fd];
+}
+
+static struct ramfs_ofd *ramfs_get_ofd(int fd)
+{
+    struct ramfs_fd *entry = ramfs_fd_slot(fd);
+
+    return entry != NULL ? entry->ofd : NULL;
 }
 
 static void ramfs_console_write(const uint8_t *data, uint64_t len)
@@ -126,32 +175,49 @@ void ramfs_fd_table_clear(struct ramfs_fd *fds)
 {
     if (fds == NULL)
         return;
-    for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++)
+    for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++) {
+        if (fds[i].used)
+            ramfs_ofd_put(fds[i].ofd);
         fds[i] = (struct ramfs_fd){ 0 };
+    }
 }
 
 void ramfs_fd_table_init(struct ramfs_fd *fds)
 {
+    struct ramfs_ofd *ofd;
+
     if (fds == NULL)
         return;
     ramfs_fd_table_clear(fds);
-    fds[0].used = true;
-    fds[0].node = &g_nodes[8];
-    fds[0].flags = KS_O_RDONLY;
-    fds[1].used = true;
-    fds[1].node = &g_nodes[8];
-    fds[1].flags = KS_O_WRONLY;
-    fds[2].used = true;
-    fds[2].node = &g_nodes[8];
-    fds[2].flags = KS_O_WRONLY;
+    ofd = ramfs_ofd_alloc(&g_nodes[8], KS_O_RDONLY);
+    if (ofd != NULL) {
+        fds[0].used = true;
+        fds[0].ofd = ofd;
+    }
+    ofd = ramfs_ofd_alloc(&g_nodes[8], KS_O_WRONLY);
+    if (ofd != NULL) {
+        fds[1].used = true;
+        fds[1].ofd = ofd;
+    }
+    ofd = ramfs_ofd_alloc(&g_nodes[8], KS_O_WRONLY);
+    if (ofd != NULL) {
+        fds[2].used = true;
+        fds[2].ofd = ofd;
+    }
 }
 
 void ramfs_fd_table_copy(struct ramfs_fd *dst, const struct ramfs_fd *src)
 {
-    if (dst == NULL || src == NULL)
+    if (dst == NULL || src == NULL || dst == src)
         return;
-    for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++)
-        dst[i] = src[i];
+    ramfs_fd_table_clear(dst);
+    for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++) {
+        if (!src[i].used)
+            continue;
+        dst[i].used = true;
+        dst[i].ofd = src[i].ofd;
+        ramfs_ofd_get(src[i].ofd);
+    }
 }
 
 void ramfs_set_active_fds(struct ramfs_fd *fds)
@@ -189,12 +255,15 @@ int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode)
     if (node->type == RAMFS_DIR && access_mode != KS_O_RDONLY)
         return -RAMFS_EISDIR;
     for (int fd = 0; fd < (int)RAMFS_MAX_FDS; fd++) {
+        struct ramfs_ofd *ofd;
+
         if (fds[fd].used)
             continue;
+        ofd = ramfs_ofd_alloc(node, flags);
+        if (ofd == NULL)
+            return -23; /* ENFILE */
         fds[fd].used = true;
-        fds[fd].node = node;
-        fds[fd].offset = 0U;
-        fds[fd].flags = flags;
+        fds[fd].ofd = ofd;
         return fd;
     }
     return -24; /* EMFILE */
@@ -202,17 +271,18 @@ int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode)
 
 int64_t ramfs_close(int fd)
 {
-    struct ramfs_fd *entry = ramfs_get_fd(fd);
+    struct ramfs_fd *entry = ramfs_fd_slot(fd);
 
     if (entry == NULL)
         return -RAMFS_EBADF;
+    ramfs_ofd_put(entry->ofd);
     *entry = (struct ramfs_fd){ 0 };
     return 0;
 }
 
 int64_t ramfs_read(int fd, void *kbuf, uint64_t len)
 {
-    struct ramfs_fd *entry = ramfs_get_fd(fd);
+    struct ramfs_ofd *entry = ramfs_get_ofd(fd);
     const struct ramfs_node *node;
     uint64_t available;
     uint8_t *dst = (uint8_t *)kbuf;
@@ -241,7 +311,7 @@ int64_t ramfs_read(int fd, void *kbuf, uint64_t len)
 
 int64_t ramfs_write(int fd, const void *kbuf, uint64_t len)
 {
-    struct ramfs_fd *entry = ramfs_get_fd(fd);
+    struct ramfs_ofd *entry = ramfs_get_ofd(fd);
     const uint8_t *src = (const uint8_t *)kbuf;
 
     if (entry == NULL || (kbuf == NULL && len != 0U))
@@ -255,7 +325,7 @@ int64_t ramfs_write(int fd, const void *kbuf, uint64_t len)
 
 int64_t ramfs_lseek(int fd, int64_t offset, int whence)
 {
-    struct ramfs_fd *entry = ramfs_get_fd(fd);
+    struct ramfs_ofd *entry = ramfs_get_ofd(fd);
     int64_t base;
 
     if (entry == NULL)
@@ -296,7 +366,7 @@ static void ramfs_fill_stat(const struct ramfs_node *node,
 
 int64_t ramfs_fstat(int fd, struct ks_host_stat *out)
 {
-    struct ramfs_fd *entry = ramfs_get_fd(fd);
+    struct ramfs_ofd *entry = ramfs_get_ofd(fd);
 
     if (entry == NULL || out == NULL)
         return -RAMFS_EBADF;
@@ -331,15 +401,17 @@ int64_t ramfs_getcwd(char *buf, uint64_t size)
 
 int64_t ramfs_dup(int oldfd)
 {
-    struct ramfs_fd *entry = ramfs_get_fd(oldfd);
+    struct ramfs_ofd *ofd = ramfs_get_ofd(oldfd);
     struct ramfs_fd *fds = ramfs_fds();
 
-    if (entry == NULL)
+    if (ofd == NULL)
         return -RAMFS_EBADF;
     for (int new_fd = 0; new_fd < (int)RAMFS_MAX_FDS; new_fd++) {
         if (fds[new_fd].used)
             continue;
-        fds[new_fd] = *entry;
+        fds[new_fd].used = true;
+        fds[new_fd].ofd = ofd;
+        ramfs_ofd_get(ofd);
         return new_fd;
     }
     return -24; /* EMFILE */
@@ -347,14 +419,20 @@ int64_t ramfs_dup(int oldfd)
 
 int64_t ramfs_dup3(int oldfd, int newfd, int flags)
 {
-    struct ramfs_fd *entry = ramfs_get_fd(oldfd);
+    struct ramfs_ofd *ofd = ramfs_get_ofd(oldfd);
     struct ramfs_fd *fds = ramfs_fds();
 
     (void)flags;
-    if (entry == NULL || newfd < 0 || (uint32_t)newfd >= RAMFS_MAX_FDS ||
+    if (ofd == NULL || newfd < 0 || (uint32_t)newfd >= RAMFS_MAX_FDS ||
         oldfd == newfd)
         return -RAMFS_EBADF;
-    fds[newfd] = *entry;
+    if (fds[newfd].used) {
+        ramfs_ofd_put(fds[newfd].ofd);
+        fds[newfd] = (struct ramfs_fd){ 0 };
+    }
+    fds[newfd].used = true;
+    fds[newfd].ofd = ofd;
+    ramfs_ofd_get(ofd);
     return newfd;
 }
 
@@ -366,7 +444,7 @@ int64_t ramfs_poll(struct ks_host_pollfd *fds, uint32_t nfds, int timeout_ms)
     if (fds == NULL)
         return -RAMFS_EBADF;
     for (uint32_t i = 0U; i < nfds; i++) {
-        struct ramfs_fd *entry = ramfs_get_fd(fds[i].fd);
+        struct ramfs_ofd *entry = ramfs_get_ofd(fds[i].fd);
 
         fds[i].revents = 0U;
         if (entry == NULL) {
@@ -444,7 +522,7 @@ static const struct ramfs_dirent_desc *ramfs_dir_table(
 
 int64_t ramfs_getdents64(int fd, void *kbuf, uint64_t count)
 {
-    struct ramfs_fd *entry = ramfs_get_fd(fd);
+    struct ramfs_ofd *entry = ramfs_get_ofd(fd);
     const struct ramfs_dirent_desc *table;
     uint8_t *out = (uint8_t *)kbuf;
     size_t table_count = 0U;
@@ -485,7 +563,7 @@ int64_t ramfs_getdents64(int fd, void *kbuf, uint64_t count)
 
 int64_t ramfs_ioctl(int fd, uint32_t request, void *kbuf, uint64_t len)
 {
-    struct ramfs_fd *entry = ramfs_get_fd(fd);
+    struct ramfs_ofd *entry = ramfs_get_ofd(fd);
 
     if (entry == NULL)
         return -RAMFS_EBADF;
@@ -523,7 +601,7 @@ int64_t ramfs_ioctl(int fd, uint32_t request, void *kbuf, uint64_t len)
 
 int64_t ramfs_fcntl(int fd, int cmd, uint64_t arg)
 {
-    struct ramfs_fd *entry = ramfs_get_fd(fd);
+    struct ramfs_ofd *entry = ramfs_get_ofd(fd);
     struct ramfs_fd *fds = ramfs_fds();
     int start_fd;
 
@@ -536,7 +614,9 @@ int64_t ramfs_fcntl(int fd, int cmd, uint64_t arg)
         for (int new_fd = start_fd; new_fd < (int)RAMFS_MAX_FDS; new_fd++) {
             if (fds[new_fd].used)
                 continue;
-            fds[new_fd] = *entry;
+            fds[new_fd].used = true;
+            fds[new_fd].ofd = entry;
+            ramfs_ofd_get(entry);
             return new_fd;
         }
         return -24; /* EMFILE */

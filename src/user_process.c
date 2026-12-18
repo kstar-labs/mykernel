@@ -352,6 +352,7 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     if (!user_space_clone(&child->table)) {
         if (child->table.root_pa != 0U)
             (void)user_space_destroy_clone(&child->table);
+        ramfs_fd_table_clear(child->fds);
         *child = (struct user_process){ 0 };
         return -ENOMEM;
     }
@@ -371,6 +372,7 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
                                    &child_ext->base, "user-child");
     if (task == NULL) {
         (void)user_space_destroy_clone(&child->table);
+        ramfs_fd_table_clear(child->fds);
         *child = (struct user_process){ 0 };
         *child_ext = (struct user_ext){ 0 };
         return -EAGAIN;
@@ -381,6 +383,7 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
         !kt_task_handle_set_weight(handle, KT_SCHED_WEIGHT_DEFAULT) ||
         !kt_task_handle_enqueue(handle)) {
         (void)user_space_destroy_clone(&child->table);
+        ramfs_fd_table_clear(child->fds);
         *child = (struct user_process){ 0 };
         *child_ext = (struct user_ext){ 0 };
         return -EAGAIN;
@@ -433,6 +436,7 @@ int user_process_wait_child(int pid, int options, int *exit_code,
     if (child->used) {
         child_exit_signal = child->exit_signal;
         (void)user_space_destroy_clone(&child->table);
+        ramfs_fd_table_clear(child->fds);
         *child = (struct user_process){ 0 };
         *child_ext = (struct user_ext){ 0 };
     }

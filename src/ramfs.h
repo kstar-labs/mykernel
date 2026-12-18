@@ -5,18 +5,19 @@
 #include "ks.h"
 
 #define RAMFS_MAX_FDS 16U
+#define RAMFS_MAX_OFDS 128U
 
 struct ramfs_node;
+struct ramfs_ofd;
 
 struct ramfs_fd {
-    const struct ramfs_node *node;
-    uint64_t offset;
-    int flags;
+    struct ramfs_ofd *ofd;
     bool used;
 };
 
 void ramfs_init(void);
 void ramfs_fd_table_init(struct ramfs_fd *fds);
+/* fork 语义：复制 fd 表项并共享 open file description。 */
 void ramfs_fd_table_copy(struct ramfs_fd *dst, const struct ramfs_fd *src);
 void ramfs_fd_table_clear(struct ramfs_fd *fds);
 void ramfs_set_active_fds(struct ramfs_fd *fds);
