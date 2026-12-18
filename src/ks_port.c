@@ -156,12 +156,24 @@ static void port_free(void *ptr)
         (void)mykernel_kfree(ptr);
 }
 
+static uint64_t port_total_pages(void)
+{
+    return mykernel_total_pages();
+}
+
+static uint64_t port_free_pages(void)
+{
+    return mykernel_free_page_count();
+}
+
 static const struct ks_host_memory_ops g_memory_ops = {
     .copy_from_user = port_copy_from_user,
     .copy_to_user = port_copy_to_user,
     .copy_string_from_user = port_copy_string_from_user,
     .copy_string_to_user = port_copy_string_to_user,
     .user_range_accessible = port_user_range_accessible,
+    .total_pages = port_total_pages,
+    .free_pages = port_free_pages,
     .page_size = port_page_size,
     .sigret_page = port_sigret_page,
     .brk = user_memory_brk,

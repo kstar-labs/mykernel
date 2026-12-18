@@ -59,6 +59,26 @@ bool mykernel_free_pages(uint64_t pa, size_t pages)
     return status == KM_OK;
 }
 
+uint64_t mykernel_total_pages(void)
+{
+    uint64_t flags = memory_lock_irq();
+    struct km_pmm_stats stats;
+    km_status_t status = km_pmm_get_stats(&g_memory_pmm, &stats);
+
+    memory_unlock_irq(flags);
+    return status == KM_OK ? stats.managed_pages : 0U;
+}
+
+uint64_t mykernel_free_page_count(void)
+{
+    uint64_t flags = memory_lock_irq();
+    struct km_pmm_stats stats;
+    km_status_t status = km_pmm_get_stats(&g_memory_pmm, &stats);
+
+    memory_unlock_irq(flags);
+    return status == KM_OK ? stats.free_pages : 0U;
+}
+
 void *mykernel_kmalloc(size_t size)
 {
     uint64_t flags;
