@@ -81,7 +81,7 @@ static void controller_entry(void *arg)
     }
     kb_debug_puts("kt: kt demo complete\n");
     kb_debug_puts("kt: entering embedded user ELF\n");
-    mykernel_enter_user(user_loader_entry(), user_space_stack_top());
+    mykernel_enter_user(user_loader_entry(), user_loader_rsp());
 }
 
 KT_NORETURN void mykernel_idle_loop(void)

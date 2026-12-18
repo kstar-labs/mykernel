@@ -52,11 +52,14 @@ static bool elf_range_ok(uint64_t offset, uint64_t size, size_t image_size)
            size <= (uint64_t)image_size - offset;
 }
 
-bool elf_load_user_image(const void *image, size_t image_size, uint64_t *out_entry)
+bool elf_load_user_image(const void *image, size_t image_size,
+                         uint64_t *out_entry, uint64_t *out_phdr,
+                         uint16_t *out_phnum)
 {
     const uint8_t *bytes = (const uint8_t *)image;
     const struct elf64_ehdr *eh;
     uint64_t table_size;
+    uint64_t phdr_va = 0U;
     bool loaded = false;
 
     if (image == NULL || out_entry == NULL || image_size < sizeof(*eh))
@@ -93,6 +96,10 @@ bool elf_load_user_image(const void *image, size_t image_size, uint64_t *out_ent
         seg_file_end = ph->p_vaddr + ph->p_filesz;
         if (!elf_range_ok(ph->p_offset, ph->p_filesz, image_size))
             return false;
+        if (phdr_va == 0U && ph->p_offset <= eh->e_phoff &&
+            table_size <= ph->p_filesz &&
+            eh->e_phoff - ph->p_offset <= ph->p_filesz - table_size)
+            phdr_va = ph->p_vaddr + (eh->e_phoff - ph->p_offset);
         if (ph->p_vaddr < KM_PAGE_SIZE || seg_file_end > USER_VA_LIMIT ||
             ph->p_vaddr + ph->p_memsz > USER_VA_LIMIT)
             return false;
@@ -135,6 +142,10 @@ bool elf_load_user_image(const void *image, size_t image_size, uint64_t *out_ent
     }
     if (!loaded || eh->e_entry == 0U || eh->e_entry >= USER_VA_LIMIT)
         return false;
+    if (out_phdr != NULL)
+        *out_phdr = phdr_va;
+    if (out_phnum != NULL)
+        *out_phnum = eh->e_phnum;
     *out_entry = eh->e_entry;
     return true;
 }
