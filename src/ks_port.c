@@ -6,6 +6,7 @@
 #include "ramfs.h"
 
 #include "delay.h"
+#include "memory.h"
 #include "km.h"
 #include "kb.h"
 #include "kt.h"
@@ -120,6 +121,19 @@ static uint64_t port_page_size(void)
     return KM_PAGE_SIZE;
 }
 
+static void *port_alloc(uint64_t size)
+{
+    if (size == 0U)
+        return NULL;
+    return mykernel_kmalloc((size_t)size);
+}
+
+static void port_free(void *ptr)
+{
+    if (ptr != NULL)
+        (void)mykernel_kfree(ptr);
+}
+
 static const struct ks_host_memory_ops g_memory_ops = {
     .copy_from_user = port_copy_from_user,
     .copy_to_user = port_copy_to_user,
@@ -133,6 +147,8 @@ static const struct ks_host_memory_ops g_memory_ops = {
     .munmap = user_memory_munmap,
     .mprotect = user_memory_mprotect,
     .mremap = user_memory_mremap,
+    .alloc = port_alloc,
+    .free = port_free,
 };
 
 static const struct ks_host_file_ops g_file_ops = {

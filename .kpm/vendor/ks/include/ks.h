@@ -529,6 +529,11 @@ struct ks_host_memory_ops {
     uint64_t (*munmap)(uint64_t addr, uint64_t len);
     uint64_t (*mprotect)(uint64_t addr, uint64_t len, int prot);
     uint64_t (*mremap)(uint64_t old_addr, uint64_t old_size, uint64_t new_size, int flags, uint64_t new_addr);
+
+    /* 库内部临时缓冲（execve 的 argv/envp 复制等）。未注册时相关操作返回
+       -ENOMEM；分配失败返回 NULL。 */
+    void *(*alloc)(uint64_t size);
+    void (*free)(void *ptr);
 };
 
 struct ks_host_system_ops {
@@ -1010,6 +1015,8 @@ uint64_t ks_total_pages(void);
 uint64_t ks_free_pages(void);
 uint64_t ks_page_size(void);
 uint64_t ks_sigret_page(void);
+void *ks_alloc(uint64_t size);
+void ks_free(void *ptr);
 
 /* 库内部和宿主都可使用的系统辅助函数。未注册时返回 0 / 无操作 / -ENOSYS。 */
 uint64_t ks_monotonic_ns(void);
@@ -5225,6 +5232,19 @@ uint64_t ks_sigret_page(void)
     return 0;
 }
 
+void *ks_alloc(uint64_t size)
+{
+    if (g_memory_ops == NULL || g_memory_ops->alloc == NULL)
+        return NULL;
+    return g_memory_ops->alloc(size);
+}
+
+void ks_free(void *ptr)
+{
+    if (ptr != NULL && g_memory_ops != NULL && g_memory_ops->free != NULL)
+        g_memory_ops->free(ptr);
+}
+
 #if !KS_ENABLE_NATIVE_FS
 /* The native fs/path implementation is the other provider of these symbols. */
 int copy_string_from_user(const char *ustr, char *kbuf, int maxlen)
@@ -5745,50 +5765,81 @@ void wait_handler(uint64_t regs[6], task_t *me)
 }
 
 #if KS_ENABLE_EXEC
-#define HOST_EXEC_MAX_VEC 8U
-#define HOST_EXEC_ARG_BYTES 512U
-#define HOST_EXEC_ENV_BYTES 512U
+#define HOST_EXEC_ARG_BUF_SIZE (64U * 1024U)
+#define HOST_EXEC_ENV_BUF_SIZE (32U * 1024U)
+#define HOST_EXEC_MAX_ARGC 512U
+#define HOST_EXEC_MAX_ENVC 128U
 
+/*
+   Copy a user argv/envp vector into one private kernel buffer. This mirrors
+   the verified native exec_copy_vector(): no per-argument length cap, no
+   shared per-CPU buffer, and explicit E2BIG when a vector is too long.
+*/
 static int hostcore_copy_vector(uint64_t uvec, char *out[], uint32_t max,
-                                char *buf, uint32_t cap)
+                                char *store, uint64_t store_size)
 {
-    uint32_t used = 0U;
+    uint64_t used = 0U;
+    uint32_t n = 0U;
 
     if (uvec == 0U) {
         out[0] = NULL;
         return 0;
     }
-    for (uint32_t i = 0U; i < max; i++) {
-        uint64_t up = 0U;
+    while (n < max) {
+        uint64_t uarg = 0U;
         int len;
+        char tail = 0;
 
         if (copy_from_user_bytes(
-                (const void *)(uintptr_t)(uvec + (uint64_t)i * 8U),
-                &up, sizeof(up)) < 0)
+                (const void *)(uintptr_t)(uvec + (uint64_t)n * 8U),
+                &uarg, sizeof(uarg)) < 0)
             return -EFAULT;
-        if (up == 0U) {
-            out[i] = NULL;
-            return 0;
-        }
-        if (used >= cap)
+        if (uarg == 0U)
+            break;
+        if (store_size < used + 2U)
             return -E2BIG;
-        len = copy_string_from_user((const char *)(uintptr_t)up, buf + used,
-                                    (int)(cap - used));
-        if (len < 0)
-            return -EFAULT;
-        out[i] = buf + used;
-        used += (uint32_t)len;
+        {
+            uint64_t cap = store_size - used;
+
+            if (cap > (uint64_t)INT32_MAX)
+                cap = (uint64_t)INT32_MAX;
+            len = copy_string_from_user(
+                (const char *)(uintptr_t)uarg, store + used, (int)cap);
+            if (len < 0)
+                return -EFAULT;
+            if ((uint64_t)len == cap - 1U) {
+                if (copy_from_user_bytes(
+                        (const void *)(uintptr_t)(uarg + (uint64_t)len),
+                        &tail, 1U) < 0)
+                    return -EFAULT;
+                if (tail != '\0')
+                    return -E2BIG;
+            }
+        }
+        out[n++] = store + used;
+        used += (uint64_t)len + 1U;
     }
-    return -E2BIG;
+    if (n == max) {
+        uint64_t extra = 0U;
+
+        if (copy_from_user_bytes(
+                (const void *)(uintptr_t)(uvec + (uint64_t)n * 8U),
+                &extra, sizeof(extra)) < 0)
+            return -EFAULT;
+        if (extra != 0U)
+            return -E2BIG;
+    }
+    out[n] = NULL;
+    return 0;
 }
 
 void host_execve_handler(uint64_t regs[6], trap_frame_t *frame)
 {
-    char path[128];
-    char argbuf[HOST_EXEC_ARG_BYTES];
-    char envbuf[HOST_EXEC_ENV_BYTES];
-    char *argv[HOST_EXEC_MAX_VEC + 1U];
-    char *envp[HOST_EXEC_MAX_VEC + 1U];
+    char path[512];
+    char *arg_store = NULL;
+    char *env_store = NULL;
+    char **arg_ptrs = NULL;
+    char **env_ptrs = NULL;
     int64_t rc;
 
     if (copy_string_from_user((const char *)(uintptr_t)regs[0], path,
@@ -5796,19 +5847,33 @@ void host_execve_handler(uint64_t regs[6], trap_frame_t *frame)
         regs[0] = (uint64_t)(int64_t)-EFAULT;
         return;
     }
-    rc = hostcore_copy_vector(regs[1], argv, HOST_EXEC_MAX_VEC, argbuf,
-                              (uint32_t)sizeof(argbuf));
-    if (rc < 0) {
-        regs[0] = (uint64_t)rc;
-        return;
+    arg_store = ks_alloc(HOST_EXEC_ARG_BUF_SIZE);
+    arg_ptrs = ks_alloc((HOST_EXEC_MAX_ARGC + 1U) * sizeof(char *));
+    env_store = ks_alloc(HOST_EXEC_ENV_BUF_SIZE);
+    env_ptrs = ks_alloc((HOST_EXEC_MAX_ENVC + 1U) * sizeof(char *));
+    if (arg_store == NULL || arg_ptrs == NULL || env_store == NULL ||
+        env_ptrs == NULL) {
+        rc = -ENOMEM;
+        goto out;
     }
-    rc = hostcore_copy_vector(regs[2], envp, HOST_EXEC_MAX_VEC, envbuf,
-                              (uint32_t)sizeof(envbuf));
-    if (rc < 0) {
-        regs[0] = (uint64_t)rc;
-        return;
-    }
-    rc = ks_exec_current(path, argv, envp, frame);
+    rc = hostcore_copy_vector(regs[1], arg_ptrs, HOST_EXEC_MAX_ARGC,
+                              arg_store, HOST_EXEC_ARG_BUF_SIZE);
+    if (rc < 0)
+        goto out;
+    rc = hostcore_copy_vector(regs[2], env_ptrs, HOST_EXEC_MAX_ENVC,
+                              env_store, HOST_EXEC_ENV_BUF_SIZE);
+    if (rc < 0)
+        goto out;
+    rc = ks_exec_current(path, arg_ptrs, env_ptrs, frame);
+out:
+    if (arg_store != NULL)
+        ks_free(arg_store);
+    if (arg_ptrs != NULL)
+        ks_free(arg_ptrs);
+    if (env_store != NULL)
+        ks_free(env_store);
+    if (env_ptrs != NULL)
+        ks_free(env_ptrs);
     regs[0] = (uint64_t)rc;
 }
 #endif /* KS_ENABLE_EXEC */
@@ -6657,9 +6722,10 @@ void syscall_personality_handler(uint64_t regs[6], task_t *task)
 #endif /* !KS_ENABLE_NATIVE_TASK */
 
 /* End of source-local macros. */
-#undef HOST_EXEC_ARG_BYTES
-#undef HOST_EXEC_ENV_BYTES
-#undef HOST_EXEC_MAX_VEC
+#undef HOST_EXEC_ARG_BUF_SIZE
+#undef HOST_EXEC_ENV_BUF_SIZE
+#undef HOST_EXEC_MAX_ARGC
+#undef HOST_EXEC_MAX_ENVC
 #undef HOST_PR_GET_DUMPABLE
 #undef HOST_PR_GET_NAME
 #undef HOST_PR_GET_NO_NEW_PRIVS
