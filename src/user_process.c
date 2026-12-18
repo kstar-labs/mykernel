@@ -504,9 +504,6 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
                 current->signal.actions[i] =
                     (struct ks_host_sigaction){ 0 };
         }
-        current->signal.pending = 0U;
-        for (uint32_t i = 0U; i < KS_NSIG; i++)
-            current->signal.pending_tid[i] = 0U;
         current->signal.frame_sp = 0U;
         current->signal.restart_syscall_nr = 0U;
         current->signal.restart_rip = 0U;
@@ -884,6 +881,18 @@ int user_process_set_fs_base(uint64_t base)
     return 0;
 }
 
+static void user_process_notify_parent(struct user_process *child)
+{
+    struct user_process *parent;
+
+    if (child->ppid == 0U)
+        return;
+    parent = user_process_find(child->ppid);
+    if (parent == NULL || parent->exited)
+        return;
+    user_process_signal_deliver_one(parent, (int)KS_SIGCHLD);
+}
+
 static void user_process_deliver_pdeathsig(struct user_process *parent)
 {
     for (uint32_t i = 0U; i < USER_MAX_PROCESSES; i++) {
@@ -907,6 +916,7 @@ static void user_process_exit_common(int status, int exit_signal)
     if (process == NULL)
         kt_task_exit(status);
     ramfs_fd_table_clear(process->fds);
+    user_process_notify_parent(process);
     user_process_deliver_pdeathsig(process);
     if (process->ctid_ptr != 0U) {
         uint32_t zero = 0U;
