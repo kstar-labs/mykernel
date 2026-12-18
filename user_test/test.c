@@ -192,6 +192,42 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── multiple-child wait4(-1) test ───────────────────────────────── */
+
+static void run_waitmany_test(void)
+{
+    static const char ok[] = "waitmany-ok\n";
+    static const char fail[] = "waitmany-failed\n";
+    struct timespec delay;
+    int status = 0;
+    long first = syscall0(57);
+    long second;
+    long r1;
+    long r2;
+
+    if (first == 0)
+        exit_now(0);
+    second = syscall0(57);
+    if (second == 0) {
+        delay.tv_sec = 1;
+        delay.tv_nsec = 0;
+        (void)syscall2(35, (long)&delay, 0);
+        exit_now(0);
+    }
+    if (first < 0 || second < 0) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    r1 = syscall4(61, -1, (long)&status, 0, 0);
+    r2 = syscall4(61, -1, (long)&status, 0, 0);
+    if (r1 > 0 && r2 > 0 && r1 != r2) {
+        write_text(ok, sizeof(ok) - 1U);
+        exit_now(0);
+    }
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
 /* ── FD_CLOEXEC test ─────────────────────────────────────────────── */
 
 static void format_long(long value, char *out)
@@ -380,6 +416,8 @@ int user_test_main(int argc, char **argv)
         run_cloexec_child(argv[2], argv[3], argv[4]);
     else if (argc > 1 && string_equal(argv[1], "cloexec"))
         run_cloexec_test();
+    else if (argc > 1 && string_equal(argv[1], "waitmany"))
+        run_waitmany_test();
     else
         run_pdeath_test();
     return 0;
