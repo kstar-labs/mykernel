@@ -192,6 +192,45 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── pselect/ppoll/epoll_pwait signal mask test ──────────────────── */
+
+static void run_sigmask_test(void)
+{
+    static const char ok[] = "sigmask-ok\n";
+    static const char fail[] = "sigmask-failed\n";
+    unsigned long mask = 1UL << 9; /* SIGUSR1 = 10 */
+    const unsigned long zero_timeout[2] = { 0, 0 };
+    char epoll_events[32];
+    int epfd;
+
+    if (syscall4(14, 0, (long)&mask, 0, 8) != 0) /* SIG_BLOCK */
+        goto fail;
+    if (syscall2(62, syscall0(39), 10) != 0) /* kill(getpid(), SIGUSR1) */
+        goto fail;
+    if (syscall6(270, 0, 0, 0, 0, (long)zero_timeout,
+                 (long)&mask) != -4) /* pselect6 */
+        goto fail;
+    if (syscall4(271, 0, 0, (long)zero_timeout,
+                 (long)&mask) != -4) /* ppoll */
+        goto fail;
+    epfd = (int)syscall1(291, 0); /* epoll_create1 */
+    if (epfd < 0)
+        goto fail;
+    if (syscall6(281, epfd, (long)epoll_events, 2, 0, (long)&mask,
+                 8) != -4) { /* epoll_pwait */
+        (void)syscall1(3, epfd);
+        goto fail;
+    }
+    if (syscall1(3, epfd) != 0)
+        goto fail;
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+
+fail:
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
 /* ── eventfd and epoll test ──────────────────────────────────────── */
 
 struct test_epoll_event {
@@ -724,6 +763,8 @@ int user_test_main(int argc, char **argv)
         run_fsops_test();
     else if (argc > 1 && string_equal(argv[1], "io"))
         run_io_test();
+    else if (argc > 1 && string_equal(argv[1], "sigmask"))
+        run_sigmask_test();
     else if (argc > 1 && string_equal(argv[1], "self-ok"))
         run_self_ok();
     else
