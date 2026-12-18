@@ -1,6 +1,9 @@
 /* kt task_ext-backed user process state and user-task context switching. */
 #include "user_process.h"
 
+#include "ks_shim.h"
+#include "ks.h"
+
 #include "cpu.h"
 #include "elf_loader.h"
 #include "idt.h"
@@ -17,19 +20,6 @@ extern void mykernel_enter_user_frame(struct trap_frame *frame,
                                       uint64_t root_pa, uint64_t kstack_top)
     __attribute__((noreturn));
 
-#define ENOENT 2
-#define ENOEXEC 8
-#define CLONE_SETTLS 0x00080000ULL
-#define CLONE_PARENT_SETTID 0x00100000ULL
-#define CLONE_CHILD_CLEARTID 0x00200000ULL
-
-#define EPERM 1
-#define ESRCH 3
-#define ECHILD 10
-#define EAGAIN 11
-#define ENOMEM 12
-#define EINVAL 22
-#define ENOSYS 38
 
 #define USER_MAX_PROCESSES 8U
 #define USER_MAX_GROUPS 32U
@@ -48,6 +38,7 @@ struct user_process {
     uint32_t sid;
     uint32_t ngroups;
     uint32_t groups[USER_MAX_GROUPS];
+    struct ks_host_task_policy policy;
     bool used;
     bool exited;
     bool has_child;
@@ -86,6 +77,13 @@ static struct user_process *user_process_current(void)
     return user_process_of_task(kt_sched_current());
 }
 
+struct ks_host_task_policy *user_process_task_policy(void)
+{
+    struct user_process *process = user_process_current();
+
+    return process != NULL ? &process->policy : NULL;
+}
+
 static struct user_ext *user_ext_of_task(const struct kt_task *task)
 {
     if (task == NULL || task->ext == NULL ||
@@ -103,6 +101,43 @@ static void user_process_make_start_frame(struct trap_frame *frame,
     frame->cs = 0x23U;
     frame->ss = 0x2BU;
     frame->rflags = 0x202U;
+}
+
+#define USER_RLIMIT_STACK 3U
+#define USER_RLIMIT_CORE 4U
+#define USER_RLIMIT_NOFILE 7U
+#define USER_RLIMIT_NICE 13U
+#define USER_RLIMIT_RTPRIO 14U
+
+static void user_process_policy_defaults(struct ks_host_task_policy *policy)
+{
+    static const char init_name[] = "mykernel";
+
+    for (uint32_t i = 0U; i < KS_RLIMIT_COUNT; i++) {
+        policy->rlimits[i].cur = UINT64_MAX;
+        policy->rlimits[i].max = UINT64_MAX;
+    }
+    policy->rlimits[USER_RLIMIT_STACK].cur = 8U * 1024U * 1024U;
+    policy->rlimits[USER_RLIMIT_CORE].cur = 0U;
+    policy->rlimits[USER_RLIMIT_NOFILE].cur = 1024U;
+    policy->rlimits[USER_RLIMIT_NOFILE].max = 1024U * 1024U;
+    policy->rlimits[USER_RLIMIT_NICE].cur = 0U;
+    policy->rlimits[USER_RLIMIT_NICE].max = 0U;
+    policy->rlimits[USER_RLIMIT_RTPRIO].cur = 0U;
+    policy->rlimits[USER_RLIMIT_RTPRIO].max = 0U;
+    policy->umask = 0022U;
+    policy->dumpable = 1U;
+    policy->no_new_privs = 0U;
+    policy->pdeathsig = 0U;
+    for (uint32_t i = 0U; i < KS_TASK_NAME_LEN; i++)
+        policy->name[i] = '\0';
+    for (uint32_t i = 0U;
+         i < (uint32_t)(sizeof(init_name) - 1U) && i < KS_TASK_NAME_LEN;
+         i++)
+        policy->name[i] = init_name[i];
+    policy->start_time_ns = kt_time_now_ns();
+    policy->robust_list = 0U;
+    policy->personality = 0U;
 }
 
 static void user_task_entry(void *arg)
@@ -151,6 +186,7 @@ int user_process_run_init(void)
     ext->base.ops = &g_user_ext_ops;
     ext->base.flags = 0U;
     ext->process = process;
+    user_process_policy_defaults(&process->policy);
     user_process_make_start_frame(&ext->start_frame, user_loader_entry(),
                                   user_loader_rsp());
 
@@ -263,6 +299,10 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     child->ngroups = parent->ngroups;
     for (uint32_t i = 0U; i < parent->ngroups; i++)
         child->groups[i] = parent->groups[i];
+    child->policy = parent->policy;
+    child->policy.pdeathsig = 0U;
+    child->policy.robust_list = 0U;
+    child->policy.start_time_ns = kt_time_now_ns();
     child->fs_base = (flags & CLONE_SETTLS) != 0U ? tls : parent->fs_base;
     child->ctid_ptr = (flags & CLONE_CHILD_CLEARTID) != 0U ? child_tidptr : 0U;
     child->child_slot = -1;
@@ -406,6 +446,7 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
 
     current->table = new_table;
     current->fs_base = 0U;
+    current->policy.robust_list = 0U;
     mykernel_set_fs_base(0U);
     mykernel_load_cr3(new_table.root_pa);
     if (old_table.root_pa != 0U)

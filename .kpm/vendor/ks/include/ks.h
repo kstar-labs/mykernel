@@ -610,6 +610,8 @@ struct ks_host_task_policy {
     uint32_t pdeathsig;
     char name[KS_TASK_NAME_LEN];
     uint64_t start_time_ns;
+    uint64_t robust_list;
+    uint32_t personality;
 };
 
 struct ks_host_task_ops {
@@ -6938,16 +6940,56 @@ void syscall_prctl_handler(uint64_t regs[6], task_t *task)
     }
 }
 
+#define HOST_ROBUST_LIST_HEAD_SIZE 24U
+
 void syscall_robust_list_handler(uint64_t regs[6], task_t *task)
 {
+    struct ks_host_task_policy *policy = ks_task_policy();
+
     (void)task;
-    host_core_enosys(regs);
+    if (policy == NULL) {
+        host_core_enosys(regs);
+        return;
+    }
+    if (regs[1] != (uint64_t)HOST_ROBUST_LIST_HEAD_SIZE) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
+    policy->robust_list = regs[0];
+    regs[0] = 0U;
 }
 
 void syscall_get_robust_list_handler(uint64_t regs[6], task_t *task)
 {
+    struct ks_host_task_policy *policy = ks_task_policy();
+    int pid = (int)(int32_t)regs[0];
+
     (void)task;
-    host_core_enosys(regs);
+    if (policy == NULL) {
+        host_core_enosys(regs);
+        return;
+    }
+    if (pid != 0 && (uint32_t)pid != ks_current_pid()) {
+        regs[0] = (uint64_t)(int64_t)-ESRCH;
+        return;
+    }
+    if (regs[1] == 0U || regs[2] == 0U) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+    {
+        uint64_t head = policy->robust_list;
+        uint64_t len = (uint64_t)HOST_ROBUST_LIST_HEAD_SIZE;
+
+        if (copy_to_user_bytes(&head, (void *)(uintptr_t)regs[1],
+                               sizeof(head)) < 0 ||
+            copy_to_user_bytes(&len, (void *)(uintptr_t)regs[2],
+                               sizeof(len)) < 0) {
+            regs[0] = (uint64_t)(int64_t)-EFAULT;
+            return;
+        }
+    }
+    regs[0] = 0U;
 }
 
 void syscall_times_handler(uint64_t regs[6], task_t *task)
@@ -6988,8 +7030,19 @@ void syscall_times_handler(uint64_t regs[6], task_t *task)
 
 void syscall_personality_handler(uint64_t regs[6], task_t *task)
 {
+    struct ks_host_task_policy *policy = ks_task_policy();
+    uint32_t persona = (uint32_t)regs[0];
+    uint32_t old;
+
     (void)task;
-    host_core_enosys(regs);
+    if (policy == NULL) {
+        host_core_enosys(regs);
+        return;
+    }
+    old = policy->personality;
+    if (persona != 0xffffffffU)
+        policy->personality = persona;
+    regs[0] = (uint64_t)old;
 }
 #endif /* !KS_ENABLE_NATIVE_TASK */
 
@@ -7008,6 +7061,7 @@ void syscall_personality_handler(uint64_t regs[6], task_t *task)
 #undef HOST_PR_SET_PDEATHSIG
 #undef HOST_RLIMIT_NOFILE
 #undef HOST_RLIMIT_NOFILE_HARD_MAX
+#undef HOST_ROBUST_LIST_HEAD_SIZE
 #undef HOST_SIGACTION_ABI_SIZE
 #undef HOST_TIMES_NS_PER_TICK
 #undef HOST_TIMES_TICK_HZ
