@@ -1,0 +1,19 @@
+#ifndef MYKERNEL_RAMFS_H
+#define MYKERNEL_RAMFS_H
+
+#include "ks_shim.h"
+#include "ks.h"
+
+void ramfs_init(void);
+int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode);
+int64_t ramfs_close(int fd);
+int64_t ramfs_read(int fd, void *kbuf, uint64_t len);
+int64_t ramfs_write(int fd, const void *kbuf, uint64_t len);
+int64_t ramfs_lseek(int fd, int64_t offset, int whence);
+int64_t ramfs_fstat(int fd, struct ks_host_stat *out);
+int64_t ramfs_newfstatat(int dirfd, const char *path,
+                         struct ks_host_stat *out, int flags);
+int64_t ramfs_getcwd(char *buf, uint64_t size);
+int64_t ramfs_faccessat(int dirfd, const char *path, int mode, int flags);
+
+#endif /* MYKERNEL_RAMFS_H */

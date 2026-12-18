@@ -3,6 +3,7 @@
 
 #include "ks_shim.h"
 #include "ks.h"
+#include "ramfs.h"
 
 #include "delay.h"
 #include "km.h"
@@ -99,28 +100,6 @@ static int port_log_write(const char *buf, uint64_t len)
     return (int)len;
 }
 
-static int64_t port_file_getcwd(char *buf, uint64_t size)
-{
-    if (buf == NULL || size < 2U)
-        return -ERANGE;
-    buf[0] = '/';
-    buf[1] = '\0';
-    return 2;
-}
-
-static int64_t port_file_write(int fd, const void *kbuf, uint64_t len)
-{
-    const char *buf = (const char *)kbuf;
-
-    if (fd != 1 && fd != 2)
-        return -EBADF;
-    if (buf == NULL)
-        return -EFAULT;
-    for (uint64_t i = 0U; i < len; i++)
-        kb_debug_putc(buf[i]);
-    return (int64_t)len;
-}
-
 static int port_copy_from_user(void *kdst, const void *usrc, uint64_t len)
 {
     return user_space_copy_from_user(kdst, usrc, (size_t)len) ? 0 : -1;
@@ -169,8 +148,15 @@ static const struct ks_host_memory_ops g_memory_ops = {
 };
 
 static const struct ks_host_file_ops g_file_ops = {
-    .write = port_file_write,
-    .getcwd = port_file_getcwd,
+    .openat = ramfs_openat,
+    .close = ramfs_close,
+    .read = ramfs_read,
+    .write = ramfs_write,
+    .lseek = ramfs_lseek,
+    .fstat = ramfs_fstat,
+    .newfstatat = ramfs_newfstatat,
+    .getcwd = ramfs_getcwd,
+    .faccessat = ramfs_faccessat,
 };
 
 static const struct ks_host_task_ops g_task_ops = {
@@ -206,6 +192,7 @@ static const struct ks_host_log_ops g_log_ops = {
 
 void ks_port_init(void)
 {
+    ramfs_init();
     ks_set_memory_ops(&g_memory_ops);
     ks_set_file_ops(&g_file_ops);
     ks_set_task_ops(&g_task_ops);
