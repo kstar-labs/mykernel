@@ -99,6 +99,15 @@ static int port_log_write(const char *buf, uint64_t len)
     return (int)len;
 }
 
+static int64_t port_file_getcwd(char *buf, uint64_t size)
+{
+    if (buf == NULL || size < 2U)
+        return -ERANGE;
+    buf[0] = '/';
+    buf[1] = '\0';
+    return 2;
+}
+
 static int64_t port_file_write(int fd, const void *kbuf, uint64_t len)
 {
     const char *buf = (const char *)kbuf;
@@ -161,6 +170,7 @@ static const struct ks_host_memory_ops g_memory_ops = {
 
 static const struct ks_host_file_ops g_file_ops = {
     .write = port_file_write,
+    .getcwd = port_file_getcwd,
 };
 
 static const struct ks_host_task_ops g_task_ops = {
