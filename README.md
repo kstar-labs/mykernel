@@ -1,8 +1,14 @@
 # mykernel
 
-一个基于 `kb + km + kt + ks` 的 x86_64 裸机演示内核：4 核 SMP、物理页与 slab
-分配器、ELF loader、ring3 用户态、Linux syscall ABI、最小只读 ramfs，以及可交互的
-BusyBox shell。
+这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks`）逐步实现的测试 kernel。目前可以做到：
+
+- 从 Multiboot1 启动到高半区 x86_64 内核；
+- 启动 4 个 CPU 并运行 `kt` 调度器；
+- 初始化 PMM 和 slab，并提供 `kmalloc`/`kfree`；
+- 建立用户页表，进入 ring3，运行 ELF64 用户程序；
+- 通过 `ks` 分发 Linux syscall；
+- 提供只读 ramfs；
+- 启动可交互 BusyBox shell，执行 `ls`、`pwd`、`echo` 等命令。
 
 目标不是替代 Linux，而是展示一套逐步搭建的、可运行真实用户态程序的极简内核：
 
@@ -51,6 +57,52 @@ done
 shell 提示符出现后再输入；如果通过管道提前灌入命令，请在命令前加一个延迟或一个
 空白字节。
 
+## 启动日志
+
+下面是一次 `kpm run` 的实际串口输出（启动阶段，省略了 QEMU 首行心跳字符）：
+
+```text
+kb: x86_64 multiboot1 entry
+kb: platform=qemu-q35 cpu_count=0x0000000000000004 memory_regions=0x0000000000000009
+kb: bootloader=qemu
+kb: handoff -> kb_payload_entry
+mykernel: kb boot ok
+elf: embedded test image bytes=0x00000000000012e0
+memory: km 0.3.0
+memory: usable ranges=1 managed pages=65247 free pages=64692 reserved pages=555
+memory: allocated page=0x0000000000100000
+memory: free pages after test=64692
+memory: slab/kmalloc ready
+mykernel: memory init complete
+user: kernel high mapping kept supervisor
+user: LAPIC low window kept supervisor
+user: stack mapped at 0x000000007ffe0000
+user: page-table root ready
+elf: loaded entry=0x00000000004039ab rsp=0x000000007ffefe60
+tss: BSP TSS loaded, TR=0x0000000000000030
+ks: minimal host ops registered
+kt: time source=pit highres=0x0000000000000001 oneshot=0x0000000000000000
+smp: cpu ready=0x0000000000000001
+smp: cpu ready=0x0000000000000002
+smp: cpu ready=0x0000000000000003
+smp: all APs ready
+kt: AP schedulers online
+kt: controller enqueued
+kt: workers joined, cpu mask=0x000000000000000f
+kt: kt demo complete
+kt: entering embedded user ELF
+syscall: MSRs configured
+/bin/sh: can't access tty; job control turned off
+~ # ls /bin
+busybox  cat  echo  ls  sh
+~ # pwd
+/
+~ # echo done
+done
+~ # exit
+ks: user exit status=0x0000000000000000
+```
+
 ## 当前能力
 
 - x86_64，Multiboot1，QEMU q35，4 个 CPU。
@@ -95,6 +147,10 @@ third_party/busybox/        BusyBox 源码与构建配置
 - BusyBox 1.37.0：GPLv2；见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks` 生成头：请查看各自上游仓库的
   许可证和源码。
+
+## License
+
+本项目使用 [MIT License](LICENSE)。
 
 ## 相关仓库
 
