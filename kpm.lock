@@ -1,0 +1,67 @@
+lock_version = 1
+kpm_version = "0.1.0"
+hash_algorithm = "sha256"
+workspace = "mykernel"
+default_target = "x86_64-qemu-q35-multiboot1"
+vendor = ".kpm/vendor"
+
+[[target]]
+name = "x86_64-qemu-q35-multiboot1"
+arch = "x86_64"
+platform = "qemu-q35"
+boot = "multiboot1"
+config_hash = "2598ffeecf7e093b287ac9ae2e25cc4afe67c31196876a7362b8325e14a3e706"
+
+[[package]]
+name = "kb"
+version = "0.2.0"
+license = "MIT"
+contract = "kb-1"
+repository = "https://github.com/pengzechen/kboot-lab"
+source = "git:https://cxc.net.cn/kpm/git/kb.git"
+source_commit = "3d59759d2d6752fba6c254650294c18eeae61c9e"
+source_dirty = false
+generator = ["make", "single-header"]
+generator_version = "0.2.0"
+include = ["include"]
+build_cflags = []
+manifest_hash = "8cde863ccb518e4e641c596a401b89d2917fbfa8767b2ccb8ee191580401277a"
+
+[[package]]
+name = "ktypes"
+version = "0.1.0"
+license = "MIT"
+contract = "ktypes-1"
+repository = "https://github.com/pengzechen/ktypes"
+source = "git:https://cxc.net.cn/kpm/git/ktypes.git"
+source_commit = "52fcd956d035930012ce6acbf7bc457dd2b850fb"
+source_dirty = false
+generator = []
+generator_version = ""
+include = ["include"]
+build_cflags = []
+manifest_hash = "1bfaba8ce302bc3840dc9ddd7ac460acfcb2c46aa5e001bde7992b4a81b4d474"
+
+[[artifact]]
+package = "kb"
+path = "include/kb.h"
+sha256 = "35f387d992852b5dacaa1325314454a0e38cda862b7a6e26e25ee3124b13a313"
+size = 39124
+
+[[artifact]]
+package = "kb"
+path = "linker/kb_boot.ld"
+sha256 = "084a5bb3be30542ee61880bc8c457ecd2f2d2710b537986c650808bb689cd891"
+size = 4077
+
+[[artifact]]
+package = "ktypes"
+path = "include/ktypes.h"
+sha256 = "2e6d119c3e54c1dc5bb2dbd746095d4571e68ed203fc8c580922cdf9c0819c9a"
+size = 4758
+
+[[dependency]]
+package = "kb"
+name = "ktypes"
+constraint = "^0.1"
+resolved = "0.1.0"
