@@ -192,6 +192,86 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── pty test ────────────────────────────────────────────────────── */
+
+static void run_pty_test(void)
+{
+    static const char master_path[] = "/dev/ptmx";
+    static const char slave_path[] = "/dev/pts/0";
+    static const char out_msg[] = "pty!";
+    static const char in_msg[] = "back";
+    static const char ok[] = "pty-ok\n";
+    static const char fail[] = "pty-failed\n";
+    char buf[8];
+    unsigned char tio[64];
+    unsigned short ws[4];
+    int mfd;
+    int sfd;
+
+    mfd = (int)syscall3(2, (long)master_path, 2, 0); /* O_RDWR */
+    if (mfd < 0)
+        goto fail;
+    sfd = (int)syscall3(2, (long)slave_path, 2, 0);
+    if (sfd < 0)
+        goto fail_close_m;
+    if (syscall3(16, mfd, 0x5401, (long)tio) != 0) /* TCGETS */
+        goto fail_close_s;
+    if (*(unsigned int *)tio != 0x500U)
+        goto fail_close_s;
+    *(unsigned int *)tio = 0x1234U;
+    if (syscall3(16, mfd, 0x5402, (long)tio) != 0) /* TCSETS */
+        goto fail_close_s;
+    if (syscall3(16, mfd, 0x5401, (long)tio) != 0)
+        goto fail_close_s;
+    if (*(unsigned int *)tio != 0x1234U)
+        goto fail_close_s;
+    if (syscall3(16, mfd, 0x5413, (long)ws) != 0) /* TIOCGWINSZ */
+        goto fail_close_s;
+    if (ws[0] != 24U || ws[1] != 80U)
+        goto fail_close_s;
+    ws[0] = 40U;
+    ws[1] = 100U;
+    if (syscall3(16, mfd, 0x5414, (long)ws) != 0) /* TIOCSWINSZ */
+        goto fail_close_s;
+    ws[0] = 0U;
+    ws[1] = 0U;
+    if (syscall3(16, mfd, 0x5413, (long)ws) != 0 ||
+        ws[0] != 40U || ws[1] != 100U)
+        goto fail_close_s;
+    if (syscall3(1, mfd, (long)out_msg, 4) != 4)
+        goto fail_close_s;
+    if (syscall3(0, sfd, (long)buf, 8) != 4)
+        goto fail_close_s;
+    for (int i = 0; i < 4; i++) {
+        if (buf[i] != out_msg[i])
+            goto fail_close_s;
+    }
+    if (syscall3(1, sfd, (long)in_msg, 4) != 4)
+        goto fail_close_s;
+    if (syscall3(0, mfd, (long)buf, 8) != 4)
+        goto fail_close_s;
+    for (int i = 0; i < 4; i++) {
+        if (buf[i] != in_msg[i])
+            goto fail_close_s;
+    }
+    if (syscall1(3, sfd) != 0)
+        goto fail_close_m;
+    if (syscall1(3, mfd) != 0)
+        goto fail;
+    if (syscall3(2, (long)slave_path, 2, 0) != -2) /* ENOENT */
+        goto fail;
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+
+fail_close_s:
+    (void)syscall1(3, sfd);
+fail_close_m:
+    (void)syscall1(3, mfd);
+fail:
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
 /* ── pselect/ppoll/epoll_pwait signal mask test ──────────────────── */
 
 static void run_sigmask_test(void)
@@ -777,6 +857,8 @@ int user_test_main(int argc, char **argv)
         run_io_test();
     else if (argc > 1 && string_equal(argv[1], "sigmask"))
         run_sigmask_test();
+    else if (argc > 1 && string_equal(argv[1], "pty"))
+        run_pty_test();
     else if (argc > 1 && string_equal(argv[1], "self-ok"))
         run_self_ok();
     else
