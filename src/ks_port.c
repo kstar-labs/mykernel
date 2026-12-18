@@ -43,6 +43,19 @@ static void port_cpu_times(uint64_t *utime_ns, uint64_t *stime_ns)
         *stime_ns = 0U;
 }
 
+static void port_exit_current(int status)
+{
+    kb_debug_puts("ks: user exit status=");
+    kb_debug_hex64((uint64_t)(uint32_t)status);
+    kb_debug_puts("\n");
+    kb_system_poweroff();
+}
+
+static int port_yield_current(void)
+{
+    return 0;
+}
+
 static uint64_t port_monotonic_ns(void)
 {
     return kt_time_now_ns();
@@ -156,6 +169,8 @@ static const struct ks_host_task_ops g_task_ops = {
     .current_fs_base = port_current_fs_base,
     .set_current_fs_base = port_set_fs_base,
     .current_cpu_times = port_cpu_times,
+    .exit_current = port_exit_current,
+    .yield_current = port_yield_current,
 };
 
 static const struct ks_host_system_ops g_system_ops = {
