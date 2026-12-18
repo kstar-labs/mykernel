@@ -10,6 +10,7 @@
 #include "kb.h"
 #include "kt.h"
 #include "user_memory.h"
+#include "user_process.h"
 #include "user_space.h"
 
 #define IA32_FS_BASE 0xC0000100U
@@ -24,12 +25,12 @@ static void port_wrmsr(uint32_t msr, uint64_t value)
     __asm__ volatile("wrmsr" : : "a"(low), "d"(high), "c"(msr) : "memory");
 }
 
-static uint32_t port_current_pid(void) { return 42U; }
-static uint32_t port_current_tid(void) { return 42U; }
-static uint32_t port_current_ppid(void) { return 1U; }
+static uint32_t port_current_pid(void) { return user_process_current_pid(); }
+static uint32_t port_current_tid(void) { return user_process_current_tid(); }
+static uint32_t port_current_ppid(void) { return user_process_current_ppid(); }
 static uint32_t port_uid(void) { return 0U; }
 static bool port_is_user_process(void) { return true; }
-static uint32_t port_process_count(void) { return 1U; }
+static uint32_t port_process_count(void) { return user_process_process_count(); }
 static uint64_t port_current_fs_base(void) { return g_fs_base; }
 static int port_set_fs_base(uint64_t base)
 {
@@ -47,10 +48,7 @@ static void port_cpu_times(uint64_t *utime_ns, uint64_t *stime_ns)
 
 static void port_exit_current(int status)
 {
-    kb_debug_puts("ks: user exit status=");
-    kb_debug_hex64((uint64_t)(uint32_t)status);
-    kb_debug_puts("\n");
-    kb_system_poweroff();
+    user_process_exit(status);
 }
 
 static int port_yield_current(void)
@@ -180,6 +178,8 @@ static const struct ks_host_task_ops g_task_ops = {
     .current_cpu_times = port_cpu_times,
     .exit_current = port_exit_current,
     .yield_current = port_yield_current,
+    .clone_current = user_process_fork,
+    .wait_child = user_process_wait_child,
 };
 
 static const struct ks_host_system_ops g_system_ops = {

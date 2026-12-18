@@ -8,7 +8,7 @@
 extern char busybox_elf_start[];
 extern char busybox_elf_end[];
 
-static const char *const g_argv[] = { "/bin/ls", "/", NULL };
+static const char *const g_argv[] = { "/bin/sh", NULL };
 static const char *const g_envp[] = {
     "PATH=/bin:/sbin:/usr/bin:/usr/sbin",
     "HOME=/",

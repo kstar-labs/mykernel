@@ -59,27 +59,29 @@ static struct ramfs_fd g_fds[RAMFS_MAX_FDS];
 
 static int path_join(const char *path, char *out, size_t capacity)
 {
+    const char *src = path;
     size_t len = 0U;
 
     if (path == NULL || path[0] == '\0')
         return -RAMFS_ENOENT;
-    if (path[0] == '/') {
-        while (path[len] != '\0') {
-            if (len + 1U >= capacity)
-                return -RAMFS_ENAMETOOLONG;
-            out[len] = path[len];
-            len++;
-        }
-    } else {
+    if (path[0] == '.' && (path[1] == '\0' ||
+                           (path[1] == '.' && path[2] == '\0') ||
+                           path[1] == '/')) {
+        if (path[1] == '/')
+            src = path + 1;
+        else
+            src = "/";
+    }
+    if (src[0] != '/') {
         if (capacity < 2U)
             return -RAMFS_ENAMETOOLONG;
         out[len++] = '/';
-        while (path[len - 1U] != '\0') {
-            if (len + 1U >= capacity)
-                return -RAMFS_ENAMETOOLONG;
-            out[len] = path[len - 1U];
-            len++;
-        }
+    }
+    while (src[len - (src[0] != '/' ? 1U : 0U)] != '\0') {
+        if (len + 1U >= capacity)
+            return -RAMFS_ENAMETOOLONG;
+        out[len] = src[len - (src[0] != '/' ? 1U : 0U)];
+        len++;
     }
     out[len] = '\0';
     return 0;
