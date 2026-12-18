@@ -7494,6 +7494,8 @@ void write_handler(uint64_t regs[6], task_t *current)
 void openat_handler(uint64_t regs[6], task_t *current)
 {
     char path[HOSTFS_PATH_MAX];
+    int flags = hostfs_open_flags_from_user((int)regs[2]);
+    int mode = (int)regs[3];
     int64_t rc;
 
     (void)current;
@@ -7505,9 +7507,13 @@ void openat_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EFAULT;
         return;
     }
-    rc = g_file_ops->openat((int)(int32_t)regs[0], path,
-                            hostfs_open_flags_from_user((int)regs[2]),
-                            (int)regs[3]);
+    if ((flags & KS_O_CREAT) != 0) {
+        struct ks_host_task_policy *policy = ks_task_policy();
+
+        if (policy != NULL)
+            mode &= ~(int)policy->umask;
+    }
+    rc = g_file_ops->openat((int)(int32_t)regs[0], path, flags, mode);
     regs[0] = (uint64_t)rc;
 }
 
@@ -7781,14 +7787,21 @@ void dup_handler(uint64_t regs[6], task_t *current)
 
 void dup3_handler(uint64_t regs[6], task_t *current)
 {
+    int oldfd = (int)(int32_t)regs[0];
+    int newfd = (int)(int32_t)regs[1];
+    int flags = (int)(int32_t)regs[2];
+
     (void)current;
+    /* Linux dup3 accepts only O_CLOEXEC in flags and rejects oldfd==newfd. */
+    if ((flags & ~KS_O_CLOEXEC) != 0 || oldfd == newfd) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
     if (g_file_ops == NULL || g_file_ops->dup3 == NULL) {
         hostfs_enosys(regs);
         return;
     }
-    regs[0] = (uint64_t)g_file_ops->dup3((int)(int32_t)regs[0],
-                                         (int)(int32_t)regs[1],
-                                         (int)(int32_t)regs[2]);
+    regs[0] = (uint64_t)g_file_ops->dup3(oldfd, newfd, flags);
 }
 
 void hostfs_mkdirat_handler(uint64_t regs[6], task_t *current)
@@ -8035,6 +8048,7 @@ void fcntl_handler(uint64_t regs[6], task_t *current)
 void pipe2_handler(uint64_t regs[6], task_t *current)
 {
     void *ufds = (void *)(uintptr_t)regs[0];
+    int flags = hostfs_open_flags_from_user((int)(int32_t)regs[1]);
     int kfds[2];
     int64_t rc;
 
@@ -8047,7 +8061,11 @@ void pipe2_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EFAULT;
         return;
     }
-    rc = g_file_ops->pipe2(kfds, (int)(int32_t)regs[1]);
+    if ((flags & ~(KS_O_CLOEXEC | KS_O_NONBLOCK | KS_O_DIRECT)) != 0) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
+    rc = g_file_ops->pipe2(kfds, flags);
     if (rc < 0) {
         regs[0] = (uint64_t)rc;
         return;
