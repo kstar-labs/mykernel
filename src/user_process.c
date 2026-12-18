@@ -499,6 +499,7 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
     }
 
     current->table = new_table;
+    ramfs_fd_table_close_cloexec(current->fds);
     current->fs_base = 0U;
     current->policy.robust_list = 0U;
     current->exit_signal = 0;

@@ -13,6 +13,7 @@ struct ramfs_ofd;
 struct ramfs_fd {
     struct ramfs_ofd *ofd;
     bool used;
+    bool cloexec;
 };
 
 void ramfs_init(void);
@@ -20,6 +21,7 @@ void ramfs_fd_table_init(struct ramfs_fd *fds);
 /* fork 语义：复制 fd 表项并共享 open file description。 */
 void ramfs_fd_table_copy(struct ramfs_fd *dst, const struct ramfs_fd *src);
 void ramfs_fd_table_clear(struct ramfs_fd *fds);
+void ramfs_fd_table_close_cloexec(struct ramfs_fd *fds);
 void ramfs_set_active_fds(struct ramfs_fd *fds);
 int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode);
 int64_t ramfs_close(int fd);

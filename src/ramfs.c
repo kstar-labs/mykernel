@@ -182,6 +182,18 @@ void ramfs_fd_table_clear(struct ramfs_fd *fds)
     }
 }
 
+void ramfs_fd_table_close_cloexec(struct ramfs_fd *fds)
+{
+    if (fds == NULL)
+        return;
+    for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++) {
+        if (!fds[i].used || !fds[i].cloexec)
+            continue;
+        ramfs_ofd_put(fds[i].ofd);
+        fds[i] = (struct ramfs_fd){ 0 };
+    }
+}
+
 void ramfs_fd_table_init(struct ramfs_fd *fds)
 {
     struct ramfs_ofd *ofd;
@@ -216,6 +228,7 @@ void ramfs_fd_table_copy(struct ramfs_fd *dst, const struct ramfs_fd *src)
             continue;
         dst[i].used = true;
         dst[i].ofd = src[i].ofd;
+        dst[i].cloexec = src[i].cloexec;
         ramfs_ofd_get(src[i].ofd);
     }
 }
@@ -259,11 +272,12 @@ int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode)
 
         if (fds[fd].used)
             continue;
-        ofd = ramfs_ofd_alloc(node, flags);
+        ofd = ramfs_ofd_alloc(node, flags & ~KS_O_CLOEXEC);
         if (ofd == NULL)
             return -23; /* ENFILE */
         fds[fd].used = true;
         fds[fd].ofd = ofd;
+        fds[fd].cloexec = (flags & KS_O_CLOEXEC) != 0;
         return fd;
     }
     return -24; /* EMFILE */
@@ -411,6 +425,7 @@ int64_t ramfs_dup(int oldfd)
             continue;
         fds[new_fd].used = true;
         fds[new_fd].ofd = ofd;
+        fds[new_fd].cloexec = false;
         ramfs_ofd_get(ofd);
         return new_fd;
     }
@@ -422,9 +437,9 @@ int64_t ramfs_dup3(int oldfd, int newfd, int flags)
     struct ramfs_ofd *ofd = ramfs_get_ofd(oldfd);
     struct ramfs_fd *fds = ramfs_fds();
 
-    (void)flags;
-    if (ofd == NULL || newfd < 0 || (uint32_t)newfd >= RAMFS_MAX_FDS ||
-        oldfd == newfd)
+    if ((flags & ~KS_O_CLOEXEC) != 0 || oldfd == newfd)
+        return -22; /* EINVAL */
+    if (ofd == NULL || newfd < 0 || (uint32_t)newfd >= RAMFS_MAX_FDS)
         return -RAMFS_EBADF;
     if (fds[newfd].used) {
         ramfs_ofd_put(fds[newfd].ofd);
@@ -432,6 +447,7 @@ int64_t ramfs_dup3(int oldfd, int newfd, int flags)
     }
     fds[newfd].used = true;
     fds[newfd].ofd = ofd;
+    fds[newfd].cloexec = (flags & KS_O_CLOEXEC) != 0;
     ramfs_ofd_get(ofd);
     return newfd;
 }
@@ -616,19 +632,24 @@ int64_t ramfs_fcntl(int fd, int cmd, uint64_t arg)
                 continue;
             fds[new_fd].used = true;
             fds[new_fd].ofd = entry;
+            fds[new_fd].cloexec = cmd == KS_F_DUPFD_CLOEXEC;
             ramfs_ofd_get(entry);
             return new_fd;
         }
         return -24; /* EMFILE */
     case KS_F_GETFD:
-        return 0;
+        return fds[fd].cloexec ? KS_FD_CLOEXEC : 0;
     case KS_F_SETFD:
+        fds[fd].cloexec = (arg & KS_FD_CLOEXEC) != 0;
         return 0;
     case KS_F_GETFL:
         return entry->flags;
-    case KS_F_SETFL:
-        entry->flags = (int)arg;
+    case KS_F_SETFL: {
+        int mask = KS_O_APPEND | KS_O_NONBLOCK | KS_O_ASYNC;
+
+        entry->flags = (entry->flags & ~mask) | ((int)arg & mask);
         return 0;
+    }
     default:
         return -RAMFS_EBADF;
     }
