@@ -192,6 +192,149 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── FD_CLOEXEC test ─────────────────────────────────────────────── */
+
+static void format_long(long value, char *out)
+{
+    char tmp[24];
+    int n = 0;
+    int i = 0;
+
+    if (value == 0) {
+        out[0] = '0';
+        out[1] = '\0';
+        return;
+    }
+    if (value < 0) {
+        out[i++] = '-';
+        value = -value;
+    }
+    while (value > 0) {
+        tmp[n++] = (char)('0' + (int)(value % 10));
+        value /= 10;
+    }
+    while (n > 0)
+        out[i++] = tmp[--n];
+    out[i] = '\0';
+}
+
+static long parse_long(const char *text)
+{
+    long value = 0;
+    int negative = 0;
+
+    if (*text == '-') {
+        negative = 1;
+        text++;
+    }
+    while (*text >= '0' && *text <= '9') {
+        value = value * 10 + (long)(*text - '0');
+        text++;
+    }
+    return negative ? -value : value;
+}
+
+static void run_cloexec_child(const char *fd1_text, const char *fd2_text,
+                              const char *dup_text)
+{
+    static const char ok[] = "cloexec-ok\n";
+    static const char fail[] = "cloexec-failed\n";
+    char c = 0;
+    long fd1 = parse_long(fd1_text);
+    long fd2 = parse_long(fd2_text);
+    long dupfd = parse_long(dup_text);
+
+    if (syscall3(0, fd1, (long)&c, 1) != -9) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    if (syscall3(0, dupfd, (long)&c, 1) != -9) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    if (syscall3(0, fd2, (long)&c, 1) != 1 || c != 'h') {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+}
+
+static void run_cloexec_test(void)
+{
+    static const char path[] = "/hello";
+    static const char usertest[] = "/bin/usertest";
+    static const char child_mode[] = "cloexec-child";
+    static const char fail[] = "cloexec-failed\n";
+    char fd1_text[24];
+    char fd2_text[24];
+    char dup_text[24];
+    char c;
+    long fd1;
+    long fd2;
+    long dupfd;
+    long pid;
+    int status = 0;
+    char *child_argv[6];
+    char *child_envp[1];
+    int target;
+
+    fd1 = syscall3(2, (long)path, 0x80000, 0); /* O_CLOEXEC */
+    fd2 = syscall3(2, (long)path, 0, 0);
+    if (fd1 < 0 || fd2 < 0) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    if (syscall3(72, fd1, 1, 0) != 1 ||
+        syscall3(72, fd1, 2, 0) != 0 ||
+        syscall3(72, fd1, 1, 0) != 0 ||
+        syscall3(72, fd1, 2, 1) != 0 ||
+        syscall3(72, fd1, 1, 0) != 1 ||
+        syscall3(72, fd2, 1, 0) != 0) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    target = -1;
+    for (int i = 14; i >= 3; i--) {
+        if (i != fd1 && i != fd2) {
+            target = i;
+            break;
+        }
+    }
+    if (target < 0 ||
+        syscall3(292, fd2, fd2, 0) != -22 ||
+        syscall3(292, fd2, target, 0x100) != -22 ||
+        syscall3(292, fd2, target, 0x80000) != target ||
+        syscall3(72, target, 1, 0) != 1) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    dupfd = target;
+    format_long(fd1, fd1_text);
+    format_long(fd2, fd2_text);
+    format_long(dupfd, dup_text);
+    child_argv[0] = (char *)usertest;
+    child_argv[1] = (char *)child_mode;
+    child_argv[2] = fd1_text;
+    child_argv[3] = fd2_text;
+    child_argv[4] = dup_text;
+    child_argv[5] = 0;
+    child_envp[0] = 0;
+    pid = syscall0(57);
+    if (pid == 0) {
+        (void)syscall3(59, (long)usertest, (long)child_argv,
+                        (long)child_envp);
+        exit_now(1);
+    }
+    if (pid < 0) {
+        write_text(fail, sizeof(fail) - 1U);
+        exit_now(1);
+    }
+    (void)syscall4(61, pid, (long)&status, 0, 0);
+    (void)c;
+    exit_now(0);
+}
+
 /* ── fork-open-file-description sharing test ─────────────────────── */
 
 static void run_ofd_test(void)
@@ -233,6 +376,10 @@ int user_test_main(int argc, char **argv)
         run_sleep_test();
     else if (argc > 1 && string_equal(argv[1], "ofd"))
         run_ofd_test();
+    else if (argc > 4 && string_equal(argv[1], "cloexec-child"))
+        run_cloexec_child(argv[2], argv[3], argv[4]);
+    else if (argc > 1 && string_equal(argv[1], "cloexec"))
+        run_cloexec_test();
     else
         run_pdeath_test();
     return 0;
