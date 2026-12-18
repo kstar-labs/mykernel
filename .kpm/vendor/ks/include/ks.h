@@ -7688,7 +7688,11 @@ void getcwd_handler(uint64_t regs[6], task_t *current)
         hostfs_enosys(regs);
         return;
     }
-    if (usize == 0U || ubuf == NULL) {
+    if (ubuf == NULL) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+    if (usize == 0U) {
         regs[0] = (uint64_t)(int64_t)-EINVAL;
         return;
     }
@@ -7823,6 +7827,7 @@ void dup3_handler(uint64_t regs[6], task_t *current)
 void hostfs_mkdirat_handler(uint64_t regs[6], task_t *current)
 {
     char path[HOSTFS_PATH_MAX];
+    int mode = (int)regs[2];
 
     (void)current;
     if (g_file_ops == NULL || g_file_ops->mkdirat == NULL) {
@@ -7833,8 +7838,13 @@ void hostfs_mkdirat_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EFAULT;
         return;
     }
-    regs[0] = (uint64_t)g_file_ops->mkdirat((int)(int32_t)regs[0], path,
-                                            (int)regs[2]);
+    {
+        struct ks_host_task_policy *policy = ks_task_policy();
+
+        if (policy != NULL)
+            mode &= ~(int)policy->umask;
+    }
+    regs[0] = (uint64_t)g_file_ops->mkdirat((int)(int32_t)regs[0], path, mode);
 }
 
 void hostfs_ftruncate_handler(uint64_t regs[6], task_t *current)
