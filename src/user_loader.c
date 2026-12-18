@@ -5,10 +5,10 @@
 #include "kb.h"
 #include "user_stack.h"
 
-extern char user_elf_start[];
-extern char user_elf_end[];
+extern char busybox_elf_start[];
+extern char busybox_elf_end[];
 
-static const char *const g_argv[] = { "/bin/sh", NULL };
+static const char *const g_argv[] = { "/bin/echo", "hello", NULL };
 static const char *const g_envp[] = {
     "PATH=/bin:/sbin:/usr/bin:/usr/sbin",
     "HOME=/",
@@ -26,8 +26,8 @@ void user_loader_init(void)
     uint64_t rsp = 0U;
     uint16_t phnum = 0U;
 
-    if (!elf_load_user_image(user_elf_start,
-                             (size_t)(user_elf_end - user_elf_start),
+    if (!elf_load_user_image(busybox_elf_start,
+                             (size_t)(busybox_elf_end - busybox_elf_start),
                              &entry, &phdr, &phnum)) {
         kb_debug_puts("elf: failed to load embedded user image\n");
         kb_system_poweroff();
