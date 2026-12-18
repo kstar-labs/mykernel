@@ -10,7 +10,17 @@
 #include "kt.h"
 #include "user_space.h"
 
+#define IA32_FS_BASE 0xC0000100U
+
 static uint64_t g_fs_base = 0x400800ULL;
+
+static void port_wrmsr(uint32_t msr, uint64_t value)
+{
+    uint32_t low = (uint32_t)value;
+    uint32_t high = (uint32_t)(value >> 32);
+
+    __asm__ volatile("wrmsr" : : "a"(low), "d"(high), "c"(msr) : "memory");
+}
 
 static uint32_t port_current_pid(void) { return 42U; }
 static uint32_t port_current_tid(void) { return 42U; }
@@ -21,6 +31,7 @@ static uint32_t port_process_count(void) { return 1U; }
 static uint64_t port_current_fs_base(void) { return g_fs_base; }
 static int port_set_fs_base(uint64_t base)
 {
+    port_wrmsr(IA32_FS_BASE, base);
     g_fs_base = base;
     return 0;
 }
