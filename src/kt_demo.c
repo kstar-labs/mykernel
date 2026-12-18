@@ -18,7 +18,9 @@
 #include "lapic.h"
 #include "memory.h"
 #include "smp.h"
+#include "user_loader.h"
 #include "user_mode.h"
+#include "user_space.h"
 
 static volatile uint64_t g_worker_cpus;
 
@@ -78,8 +80,8 @@ static void controller_entry(void *arg)
         kb_system_poweroff();
     }
     kb_debug_puts("kt: kt demo complete\n");
-    kb_debug_puts("kt: entering ring3 test\n");
-    mykernel_enter_ring3_test();
+    kb_debug_puts("kt: entering embedded user ELF\n");
+    mykernel_enter_user(user_loader_entry(), user_space_stack_top());
 }
 
 KT_NORETURN void mykernel_idle_loop(void)

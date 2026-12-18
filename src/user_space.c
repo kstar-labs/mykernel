@@ -6,9 +6,8 @@
  *     and high direct map stay available while a user process runs;
  *   - the low half gets its own PDPT.  The LAPIC/IOAPIC supervisor window from
  *     the boot root is kept at PDPT[3]; user mappings are installed in the
- *     otherwise private low half.
- *
- * This first cut only constructs and walks the root; it does not switch CR3.
+ *     otherwise private low half;
+ *   - a fixed user stack is mapped near 2 GiB for the initial user image.
  */
 #include "user_space.h"
 
@@ -16,12 +15,10 @@
 #include "km.h"
 #include "memory.h"
 
-#define USER_TEST_VA 0x400000ULL
 #define PTE_ADDR_MASK 0x000FFFFFFFFFF000ULL
 
 static struct km_pgtable g_user_table;
 static bool g_user_ready;
-static uint64_t g_user_test_pa;
 
 static km_status_t user_table_alloc(void *ctx, size_t bytes, size_t align,
                                     uint64_t *out_pa)
@@ -72,6 +69,37 @@ static bool user_lookup(uint64_t va, bool write,
     if (write && !walk->attrs.write)
         return false;
     return true;
+}
+
+uint64_t user_space_alloc_map_page(uint64_t va, bool write, bool execute)
+{
+    struct km_pte_attrs attrs;
+    uint64_t pa;
+    uint8_t *page;
+
+    if (g_user_table.root_pa == 0U || (va & (KM_PAGE_SIZE - 1U)) != 0U)
+        return 0U;
+    pa = mykernel_alloc_pages(1U);
+    if (pa == 0U)
+        return 0U;
+    page = (uint8_t *)(uintptr_t)km_host_phys_to_virt(pa);
+    for (uint64_t i = 0U; i < KM_PAGE_SIZE; i++)
+        page[i] = 0U;
+    attrs = (struct km_pte_attrs){
+        .read = true,
+        .write = write,
+        .execute = execute,
+        .user = true,
+        .global = false,
+        .accessed = false,
+        .dirty = false,
+    };
+    if (km_pgtable_map_page(&g_user_table, &g_user_page_ops, va, pa,
+                            &attrs) != KM_OK) {
+        (void)mykernel_free_pages(pa, 1U);
+        return 0U;
+    }
+    return pa;
 }
 
 bool user_space_copy_from_user(void *dst, const void *src, size_t len)
@@ -202,10 +230,8 @@ static void user_space_install_boot_low_window(uint64_t root_pa)
 
 void user_space_init(void)
 {
-    struct km_pte_attrs attrs;
     struct km_pgtable_walk_result walk;
     uint64_t *root;
-    uint64_t test_pa;
     km_status_t status;
 
     if (g_user_ready) {
@@ -223,38 +249,17 @@ void user_space_init(void)
     for (size_t i = 1U; i < 512U; i++)
         root[i] = kb_x86_64_boot_pml4[i];
 
-    test_pa = mykernel_alloc_pages(1U);
-    if (test_pa == 0U) {
-        kb_debug_puts("user: test page allocation failed\n");
-        kb_system_poweroff();
-    }
+    for (uint32_t i = 0U; i < USER_STACK_PAGES; i++) {
+        uint64_t va = USER_STACK_TOP - (uint64_t)(i + 1U) * KM_PAGE_SIZE;
 
-    attrs = (struct km_pte_attrs){
-        .read = true,
-        .write = true,
-        .execute = true,
-        .user = true,
-        .global = false,
-        .accessed = false,
-        .dirty = false,
-    };
-    status = km_pgtable_map_page(&g_user_table, &g_user_page_ops,
-                                 USER_TEST_VA, test_pa, &attrs);
-    if (status != KM_OK)
-        user_space_fail("user page map", status);
+        if (user_space_alloc_map_page(va, true, true) == 0U) {
+            kb_debug_puts("user: stack mapping failed\n");
+            kb_system_poweroff();
+        }
+    }
 
     /* Keep the low LAPIC/IOAPIC supervisor window in the private low PDPT. */
     user_space_install_boot_low_window(g_user_table.root_pa);
-
-    status = km_pgtable_walk(&g_user_table, USER_TEST_VA, &walk);
-    if (status != KM_OK || !walk.mapped || walk.pa != test_pa ||
-        !walk.attrs.user) {
-        kb_debug_puts("user: low user mapping walk failed\n");
-        kb_system_poweroff();
-    }
-    kb_debug_puts("user: low user map 0x400000 -> ");
-    kb_debug_hex64(test_pa);
-    kb_debug_puts("\n");
 
     status = km_pgtable_walk(&g_user_table,
                              (uint64_t)(uintptr_t)&kb_x86_64_boot_pml4[0],
@@ -271,13 +276,10 @@ void user_space_init(void)
         kb_system_poweroff();
     }
     kb_debug_puts("user: LAPIC low window kept supervisor\n");
+    kb_debug_puts("user: stack mapped at ");
+    kb_debug_hex64(USER_STACK_TOP - (uint64_t)USER_STACK_PAGES * KM_PAGE_SIZE);
+    kb_debug_puts("\n");
 
-    /*
-     * Leave the low user mapping in place.  The ELF loader will replace or
-     * extend it; keeping it here lets this commit verify the page-table root
-     * without any CR3 switch.
-     */
-    g_user_test_pa = test_pa;
     g_user_ready = true;
     kb_debug_puts("user: page-table root ready\n");
 }
@@ -287,47 +289,7 @@ uint64_t user_space_root_pa(void)
     return g_user_table.root_pa;
 }
 
-void user_space_prepare_ring3_test(void)
+uint64_t user_space_stack_top(void)
 {
-    volatile uint8_t *code;
-
-    if (!g_user_ready || g_user_test_pa == 0U) {
-        kb_debug_puts("user: ring3 test page not ready\n");
-        kb_system_poweroff();
-    }
-    code = (volatile uint8_t *)(uintptr_t)km_host_phys_to_virt(g_user_test_pa);
-    /* write(1, 0x400100, 12); int $0x80; jmp . */
-    code[0] = 0xB8U;
-    code[1] = 0x01U;
-    code[2] = 0x00U;
-    code[3] = 0x00U;
-    code[4] = 0x00U;
-    code[5] = 0xBFU;
-    code[6] = 0x01U;
-    code[7] = 0x00U;
-    code[8] = 0x00U;
-    code[9] = 0x00U;
-    code[10] = 0xBEU;
-    code[11] = 0x00U;
-    code[12] = 0x01U;
-    code[13] = 0x40U;
-    code[14] = 0x00U;
-    code[15] = 0xBAU;
-    code[16] = 0x0CU;
-    code[17] = 0x00U;
-    code[18] = 0x00U;
-    code[19] = 0x00U;
-    code[20] = 0x0FU;
-    code[21] = 0x05U;
-    code[22] = 0xCDU;
-    code[23] = 0x80U;
-    code[24] = 0xEBU;
-    code[25] = 0xFEU;
-    {
-        static const char message[] = "hello ring3\n";
-
-        for (size_t i = 0U; i < sizeof(message); i++)
-            code[0x100U + i] = (uint8_t)message[i];
-    }
-    __asm__ volatile("mfence" : : : "memory");
+    return USER_STACK_TOP;
 }

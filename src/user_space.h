@@ -3,10 +3,14 @@
 
 #include "ktypes.h"
 
-/* Build and verify the per-process user page-table root. */
+#define USER_STACK_TOP   0x0000000007FFF0000ULL
+#define USER_STACK_PAGES 16U
+
+/* Build and verify the per-process user page-table root and stack. */
 void user_space_init(void);
 uint64_t user_space_root_pa(void);
-void user_space_prepare_ring3_test(void);
+uint64_t user_space_stack_top(void);
+uint64_t user_space_alloc_map_page(uint64_t va, bool write, bool execute);
 bool user_space_copy_from_user(void *dst, const void *src, size_t len);
 bool user_space_copy_to_user(void *dst, const void *src, size_t len);
 bool user_space_range_accessible(const void *ptr, size_t len);

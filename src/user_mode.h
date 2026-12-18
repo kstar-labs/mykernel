@@ -3,7 +3,7 @@
 
 #include "ktypes.h"
 
-/* Enter the tiny ring3 test program in the prepared user page table. */
-void mykernel_enter_ring3_test(void) __attribute__((noreturn));
+/* Enter the prepared user image in the prepared user page table. */
+void mykernel_enter_user(uint64_t entry, uint64_t user_rsp) __attribute__((noreturn));
 
 #endif /* MYKERNEL_USER_MODE_H */
