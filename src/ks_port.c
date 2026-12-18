@@ -46,7 +46,11 @@ static int port_yield_current(void)
 
 static int port_sleep_until_ns(uint64_t deadline_ns)
 {
+    uint64_t flags = kt_port_irq_save();
+
+    kt_port_irq_enable();
     kt_task_sleep_until_ns(deadline_ns);
+    kt_port_irq_restore(flags);
     return 0;
 }
 
