@@ -318,6 +318,9 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     child->signal.pending = 0U;
     for (uint32_t i = 0U; i < KS_NSIG; i++)
         child->signal.pending_tid[i] = 0U;
+    /* The alternate signal stack is per task and is not inherited by fork. */
+    child->signal.altstack_sp = 0U;
+    child->signal.altstack_size = 0U;
     child->signal.frame_sp = 0U;
     child->signal.restart_syscall_nr = 0U;
     child->signal.restart_rip = 0U;
