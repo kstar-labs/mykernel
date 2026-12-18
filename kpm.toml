@@ -13,3 +13,7 @@ source = "git:https://cxc.net.cn/kpm/git/kb.git"
 [[package]]
 name = "ktypes"
 source = "git:https://cxc.net.cn/kpm/git/ktypes.git"
+
+[[package]]
+name = "km"
+source = "git:https://cxc.net.cn/kpm/git/km.git"

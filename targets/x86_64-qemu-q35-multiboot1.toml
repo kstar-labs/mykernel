@@ -21,13 +21,13 @@ cflags = [
   "-fno-pic", "-fno-pie", "-mcmodel=small", "-mno-red-zone",
   "-mno-mmx", "-mno-sse", "-mno-sse2", "-mno-80387",
   "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-nostdinc",
-  "-DKB_CONFIG_DEBUG=1",
+  "-DKB_CONFIG_DEBUG=1", "-MMD", "-MP",
 ]
 
 [[compile_group]]
 name = "hello"
 sources = ["src"]
-deps = ["kb"]
+deps = ["kb", "km"]
 profile = "kernel"
 
 [[link_target]]
