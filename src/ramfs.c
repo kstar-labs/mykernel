@@ -16,6 +16,8 @@
 
 extern char busybox_elf_start[];
 extern char busybox_elf_end[];
+extern char user_elf_start[];
+extern char user_elf_end[];
 
 enum ramfs_type {
     RAMFS_DIR = 1,
@@ -46,6 +48,7 @@ static struct ramfs_node g_nodes[] = {
     { "/dev/console", RAMFS_CHAR, NULL, 0U, 9U },
     { "/bin/ls", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 10U },
     { "/dev/null", RAMFS_CHAR, NULL, 0U, 11U },
+    { "/bin/usertest", RAMFS_FILE, (const uint8_t *)user_elf_start, 0U, 12U },
 };
 
 static struct ramfs_fd g_boot_fds[RAMFS_MAX_FDS];
@@ -163,6 +166,7 @@ void ramfs_init(void)
     for (size_t i = 4U; i <= 7U; i++)
         g_nodes[i].size = (uint64_t)(busybox_elf_end - busybox_elf_start);
     g_nodes[9].size = (uint64_t)(busybox_elf_end - busybox_elf_start);
+    g_nodes[11].size = (uint64_t)(user_elf_end - user_elf_start);
 }
 
 int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode)
@@ -410,6 +414,7 @@ static const struct ramfs_dirent_desc bin_entries[] = {
     { "cat", KS_DT_REG, 7U },
     { "echo", KS_DT_REG, 8U },
     { "ls", KS_DT_REG, 10U },
+    { "usertest", KS_DT_REG, 12U },
 };
 static const struct ramfs_dirent_desc dev_entries[] = {
     { ".", KS_DT_DIR, 3U },

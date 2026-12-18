@@ -230,6 +230,20 @@ int user_process_run_init(void)
 
 extern char busybox_elf_start[];
 extern char busybox_elf_end[];
+extern char user_elf_start[];
+extern char user_elf_end[];
+
+static bool user_path_is_usertest(const char *path)
+{
+    static const char usertest[] = "/bin/usertest";
+    size_t i;
+
+    for (i = 0U; usertest[i] != '\0'; i++) {
+        if (path[i] != usertest[i])
+            return false;
+    }
+    return path[i] == '\0';
+}
 
 static bool user_exec_path_supported(const char *path)
 {
@@ -465,8 +479,12 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
 
     /* Temporarily point the user-space helpers at the fresh table. */
     user_space_set_table(&new_table);
-    if (!elf_load_user_image(busybox_elf_start,
-                             (size_t)(busybox_elf_end - busybox_elf_start),
+    if (!elf_load_user_image(user_path_is_usertest(path)
+                                 ? user_elf_start
+                                 : busybox_elf_start,
+                             (size_t)((user_path_is_usertest(path)
+                                           ? user_elf_end - user_elf_start
+                                           : busybox_elf_end - busybox_elf_start)),
                              &entry, &phdr, &phnum) ||
         !user_stack_build((const char *const *)argv,
                           (const char *const *)envp, entry, phdr, phnum,
@@ -866,6 +884,22 @@ int user_process_set_fs_base(uint64_t base)
     return 0;
 }
 
+static void user_process_deliver_pdeathsig(struct user_process *parent)
+{
+    for (uint32_t i = 0U; i < USER_MAX_PROCESSES; i++) {
+        struct user_process *child = &g_processes[i];
+        uint32_t sig;
+
+        if (!child->used || child->exited || child == parent ||
+            child->ppid != parent->pid)
+            continue;
+        sig = child->policy.pdeathsig;
+        if (sig == 0U || sig > KS_NSIG)
+            continue;
+        user_process_signal_deliver_one(child, (int)sig);
+    }
+}
+
 static void user_process_exit_common(int status, int exit_signal)
 {
     struct user_process *process = user_process_current();
@@ -873,6 +907,7 @@ static void user_process_exit_common(int status, int exit_signal)
     if (process == NULL)
         kt_task_exit(status);
     ramfs_fd_table_clear(process->fds);
+    user_process_deliver_pdeathsig(process);
     if (process->ctid_ptr != 0U) {
         uint32_t zero = 0U;
 
