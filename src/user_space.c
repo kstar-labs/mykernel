@@ -91,6 +91,38 @@ static bool clone_map_page(struct km_pgtable *child, uint64_t va, uint64_t pa,
 }
 
 
+static bool user_space_map_page_in(struct km_pgtable *table, uint64_t va,
+                                   bool write, bool execute)
+{
+    struct km_pte_attrs attrs;
+    uint64_t pa;
+    uint8_t *page;
+
+    if (table == NULL || table->root_pa == 0U ||
+        (va & (KM_PAGE_SIZE - 1U)) != 0U)
+        return false;
+    pa = mykernel_alloc_pages(1U);
+    if (pa == 0U)
+        return false;
+    page = (uint8_t *)(uintptr_t)km_host_phys_to_virt(pa);
+    for (uint64_t i = 0U; i < KM_PAGE_SIZE; i++)
+        page[i] = 0U;
+    attrs = (struct km_pte_attrs){
+        .read = true,
+        .write = write,
+        .execute = execute,
+        .user = true,
+        .global = false,
+        .accessed = false,
+        .dirty = false,
+    };
+    if (km_pgtable_map_page(table, &g_user_page_ops, va, pa, &attrs) != KM_OK) {
+        (void)mykernel_free_pages(pa, 1U);
+        return false;
+    }
+    return true;
+}
+
 static void user_space_fail(const char *what, km_status_t status)
 {
     kb_debug_puts("user: ");
@@ -485,4 +517,30 @@ uint64_t user_space_root_pa(void)
 uint64_t user_space_stack_top(void)
 {
     return USER_STACK_TOP;
+}
+
+bool user_space_create(struct km_pgtable *out)
+{
+    struct km_pgtable table;
+    uint64_t *root;
+
+    if (out == NULL)
+        return false;
+    if (km_pgtable_alloc_root(&table, &km_page_format_x86_64_4level,
+                              &g_user_page_ops) != KM_OK)
+        return false;
+    root = ptable_ptr(table.root_pa);
+    for (size_t i = 1U; i < 512U; i++)
+        root[i] = kb_x86_64_boot_pml4[i];
+    for (uint32_t i = 0U; i < USER_STACK_PAGES; i++) {
+        uint64_t va = USER_STACK_TOP - (uint64_t)(i + 1U) * KM_PAGE_SIZE;
+
+        if (!user_space_map_page_in(&table, va, true, true)) {
+            (void)user_space_destroy_clone(&table);
+            return false;
+        }
+    }
+    user_space_install_boot_low_window(table.root_pa);
+    *out = table;
+    return true;
 }

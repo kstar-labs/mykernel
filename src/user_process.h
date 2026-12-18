@@ -31,5 +31,7 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
                                void *frame);
 int user_process_wait_child(int pid, int options, int *exit_code,
                             uint64_t *utime_ns, uint64_t *stime_ns);
+int user_process_exec_current(const char *path, char *const argv[],
+                              char *const envp[], void *frame);
 
 #endif /* MYKERNEL_USER_PROCESS_H */

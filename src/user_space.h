@@ -12,6 +12,7 @@ struct km_pgtable;
 void user_space_init(void);
 bool user_space_clone(struct km_pgtable *child);
 bool user_space_destroy_clone(struct km_pgtable *child);
+bool user_space_create(struct km_pgtable *out);
 void user_space_get_table(struct km_pgtable *out);
 void user_space_set_table(const struct km_pgtable *in);
 uint64_t user_space_root_pa(void);

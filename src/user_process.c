@@ -2,6 +2,7 @@
 #include "user_process.h"
 
 #include "cpu.h"
+#include "elf_loader.h"
 #include "idt.h"
 #include "kb.h"
 #include "km.h"
@@ -9,12 +10,15 @@
 #include "syscall.h"
 #include "tss.h"
 #include "user_loader.h"
+#include "user_stack.h"
 #include "user_space.h"
 
 extern void mykernel_enter_user_frame(struct trap_frame *frame,
                                       uint64_t root_pa, uint64_t kstack_top)
     __attribute__((noreturn));
 
+#define ENOENT 2
+#define ENOEXEC 8
 #define ECHILD 10
 #define EAGAIN 11
 #define ENOMEM 12
@@ -161,6 +165,30 @@ int user_process_run_init(void)
     return status;
 }
 
+extern char busybox_elf_start[];
+extern char busybox_elf_end[];
+
+static bool user_exec_path_supported(const char *path)
+{
+    static const char proc_exe[] = "/proc/self/exe";
+    static const char bin_prefix[] = "/bin/";
+    size_t i;
+
+    if (path == NULL)
+        return false;
+    for (i = 0U; proc_exe[i] != '\0'; i++) {
+        if (path[i] != proc_exe[i])
+            break;
+    }
+    if (proc_exe[i] == '\0' && path[i] == '\0')
+        return true;
+    for (i = 0U; bin_prefix[i] != '\0'; i++) {
+        if (path[i] != bin_prefix[i])
+            return false;
+    }
+    return path[i] != '\0';
+}
+
 static struct user_process *user_process_alloc_slot(void)
 {
     for (uint32_t i = 0U; i < USER_MAX_PROCESSES; i++) {
@@ -297,6 +325,58 @@ int user_process_wait_child(int pid, int options, int *exit_code,
     if (stime_ns != NULL)
         *stime_ns = 0U;
     return child_pid;
+}
+
+int user_process_exec_current(const char *path, char *const argv[],
+                              char *const envp[], void *frame_ptr)
+{
+    struct user_process *process = user_process_current();
+    struct user_process *current;
+    struct trap_frame *frame = (struct trap_frame *)frame_ptr;
+    struct km_pgtable old_table;
+    struct km_pgtable new_table;
+    uint64_t entry = 0U;
+    uint64_t phdr = 0U;
+    uint64_t rsp = 0U;
+    uint16_t phnum = 0U;
+
+    current = process;
+    if (current == NULL || frame == NULL || argv == NULL || envp == NULL)
+        return -EINVAL;
+    if (!user_exec_path_supported(path))
+        return -ENOENT;
+
+    old_table = current->table;
+    if (!user_space_create(&new_table))
+        return -ENOMEM;
+
+    /* Temporarily point the user-space helpers at the fresh table. */
+    user_space_set_table(&new_table);
+    if (!elf_load_user_image(busybox_elf_start,
+                             (size_t)(busybox_elf_end - busybox_elf_start),
+                             &entry, &phdr, &phnum) ||
+        !user_stack_build((const char *const *)argv,
+                          (const char *const *)envp, entry, phdr, phnum,
+                          &rsp)) {
+        user_space_set_table(&old_table);
+        (void)user_space_destroy_clone(&new_table);
+        return -ENOEXEC;
+    }
+
+    current->table = new_table;
+    current->fs_base = 0U;
+    mykernel_set_fs_base(0U);
+    mykernel_load_cr3(new_table.root_pa);
+    if (old_table.root_pa != 0U)
+        (void)user_space_destroy_clone(&old_table);
+
+    *frame = (struct trap_frame){ 0 };
+    frame->rip = entry;
+    frame->rsp = rsp;
+    frame->cs = 0x23U;
+    frame->ss = 0x2BU;
+    frame->rflags = 0x202U;
+    return 0;
 }
 
 void user_process_context_switch(struct kt_task *prev, struct kt_task *next)
