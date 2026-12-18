@@ -1,5 +1,6 @@
 #include "kb.h"
 #include "memory.h"
+#include "ks_port.h"
 #include "kt_demo.h"
 #include "tss.h"
 #include "user_space.h"
@@ -24,6 +25,7 @@ void kb_payload_entry(const struct kb_boot_info *boot)
     user_space_init();
     tss_init();
     tss_set_rsp0((uintptr_t)kb_x86_64_boot_stack_top);
+    ks_port_init();
     mykernel_kt_start(boot);
     kb_debug_puts("mykernel: unexpected kt return\n");
     kb_system_poweroff();

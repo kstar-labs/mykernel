@@ -36,7 +36,7 @@ cflags = [
 [[compile_group]]
 name = "hello"
 sources = ["src"]
-deps = ["kb", "km", "kt"]
+deps = ["kb", "km", "kt", "ks"]
 profile = "kernel"
 
 [[link_target]]

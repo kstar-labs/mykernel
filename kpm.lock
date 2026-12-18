@@ -10,7 +10,7 @@ name = "x86_64-qemu-q35-multiboot1"
 arch = "x86_64"
 platform = "qemu-q35"
 boot = "multiboot1"
-config_hash = "4713af330ce2b0d22ff59cfe28cd6cf1e76c4452bbb8c610120146c94bea6b3b"
+config_hash = "9f1678acdf6489a030e06b4157c1e9098b5b7d1ac84379df5f35f29018506c27"
 
 [[package]]
 name = "kb"
@@ -72,6 +72,21 @@ include = ["include"]
 build_cflags = []
 manifest_hash = "1f3f1ba190d6f9503531150294b26ab01530b2fb57432a21bb143dbd513ab8ef"
 
+[[package]]
+name = "ks"
+version = "0.3.0"
+license = "MIT"
+contract = "ks-host-1"
+repository = "https://github.com/pengzechen/ks-lab"
+source = "git:https://cxc.net.cn/kpm/git/ks.git"
+source_commit = "2fdac6293085d19bd91c8fd893dca5d61fce64c1"
+source_dirty = false
+generator = ["make", "single-header"]
+generator_version = "0.3.0"
+include = ["include"]
+build_cflags = []
+manifest_hash = "076924c1c93120d1cae6188b63a6022942828ea86e5fa5685465cfd9a5fb7595"
+
 [[artifact]]
 package = "kb"
 path = "include/kb.h"
@@ -102,6 +117,12 @@ path = "include/kt.h"
 sha256 = "91a9374316240568a6f193d039509260a736e1dbb14d6f2762cf72d0568de2f7"
 size = 208523
 
+[[artifact]]
+package = "ks"
+path = "include/ks.h"
+sha256 = "f57154f25642025126a606551afbfd1f5f1dcd7e258d0f06cfc04703a1b70639"
+size = 283967
+
 [[dependency]]
 package = "kb"
 name = "ktypes"
@@ -116,6 +137,12 @@ resolved = "0.1.0"
 
 [[dependency]]
 package = "kt"
+name = "ktypes"
+constraint = "^0.1"
+resolved = "0.1.0"
+
+[[dependency]]
+package = "ks"
 name = "ktypes"
 constraint = "^0.1"
 resolved = "0.1.0"

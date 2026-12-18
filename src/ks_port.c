@@ -1,0 +1,110 @@
+/* Minimal host operations for the first ks Linux syscall path. */
+#include "ks_port.h"
+
+#include "ks_shim.h"
+#include "ks.h"
+
+#include "delay.h"
+#include "kb.h"
+#include "kt.h"
+
+static uint64_t g_fs_base = 0x400800ULL;
+
+static uint32_t port_current_pid(void) { return 42U; }
+static uint32_t port_current_tid(void) { return 42U; }
+static uint32_t port_current_ppid(void) { return 1U; }
+static uint32_t port_uid(void) { return 0U; }
+static bool port_is_user_process(void) { return true; }
+static uint32_t port_process_count(void) { return 1U; }
+static uint64_t port_current_fs_base(void) { return g_fs_base; }
+static int port_set_fs_base(uint64_t base)
+{
+    g_fs_base = base;
+    return 0;
+}
+static void port_cpu_times(uint64_t *utime_ns, uint64_t *stime_ns)
+{
+    if (utime_ns != NULL)
+        *utime_ns = 0U;
+    if (stime_ns != NULL)
+        *stime_ns = 0U;
+}
+
+static uint64_t port_monotonic_ns(void)
+{
+    return kt_time_now_ns();
+}
+
+static uint64_t port_uptime_ms(void)
+{
+    return kt_time_now_ns() / 1000000ULL;
+}
+
+static void port_delay_ms(uint32_t ms)
+{
+    mykernel_delay_ms(ms);
+}
+
+static uint32_t port_current_cpu(void)
+{
+    struct kt_cpu *cpu = kt_port_this_cpu();
+
+    return cpu != NULL ? cpu->cpu_index : 0U;
+}
+
+static uint32_t port_cpu_count(void)
+{
+    return KB_CONFIG_CPU_COUNT;
+}
+
+static int port_shutdown(void)
+{
+    kb_system_poweroff();
+    return 0;
+}
+
+static int port_log_write(const char *buf, uint64_t len)
+{
+    if (buf == NULL)
+        return -1;
+    for (uint64_t i = 0U; i < len; i++)
+        kb_debug_putc(buf[i]);
+    return (int)len;
+}
+
+static const struct ks_host_task_ops g_task_ops = {
+    .current_pid = port_current_pid,
+    .current_tid = port_current_tid,
+    .current_ppid = port_current_ppid,
+    .current_uid = port_uid,
+    .current_euid = port_uid,
+    .current_gid = port_uid,
+    .current_egid = port_uid,
+    .current_is_user_process = port_is_user_process,
+    .process_count = port_process_count,
+    .current_fs_base = port_current_fs_base,
+    .set_current_fs_base = port_set_fs_base,
+    .current_cpu_times = port_cpu_times,
+};
+
+static const struct ks_host_system_ops g_system_ops = {
+    .monotonic_ns = port_monotonic_ns,
+    .uptime_ms = port_uptime_ms,
+    .delay_ms = port_delay_ms,
+    .current_cpu = port_current_cpu,
+    .cpu_count = port_cpu_count,
+    .reboot = port_shutdown,
+    .shutdown = port_shutdown,
+};
+
+static const struct ks_host_log_ops g_log_ops = {
+    .write = port_log_write,
+};
+
+void ks_port_init(void)
+{
+    ks_set_task_ops(&g_task_ops);
+    ks_set_system_ops(&g_system_ops);
+    ks_set_log_ops(&g_log_ops);
+    kb_debug_puts("ks: minimal host ops registered\n");
+}

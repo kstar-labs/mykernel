@@ -175,10 +175,10 @@ void user_space_prepare_ring3_test(void)
         kb_system_poweroff();
     }
     code = (volatile uint8_t *)(uintptr_t)km_host_phys_to_virt(g_user_test_pa);
-    /* mov $0x1234, %eax; syscall; int $0x80; jmp . */
+    /* mov $39, %eax (getpid); syscall; int $0x80; jmp . */
     code[0] = 0xB8U;
-    code[1] = 0x34U;
-    code[2] = 0x12U;
+    code[1] = 39U;
+    code[2] = 0x00U;
     code[3] = 0x00U;
     code[4] = 0x00U;
     code[5] = 0x0FU;

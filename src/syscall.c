@@ -2,6 +2,8 @@
 #include "syscall.h"
 
 #include "kb.h"
+#include "ks_shim.h"
+#include "ks.h"
 
 #define MSR_EFER           0xC0000080U
 #define MSR_STAR           0xC0000081U
@@ -9,9 +11,6 @@
 #define MSR_FMASK          0xC0000084U
 #define EFER_SCE           (1ULL << 0)
 #define SYSCALL_FMASK      0x600ULL /* clear IF and DF */
-
-#define USER_SYSCALL_TEST  0x1234ULL
-#define USER_SYSCALL_REPLY 0x5678ULL
 
 extern void mykernel_syscall_entry(void);
 
@@ -51,13 +50,10 @@ void mykernel_syscall_dispatch(struct trap_frame *frame)
 {
     uint64_t nr = frame->rax;
 
-    kb_debug_puts("syscall: nr=");
+    ks_handler((trap_frame_t *)frame);
+    kb_debug_puts("syscall: ks nr=");
     kb_debug_hex64(nr);
-    kb_debug_puts(" cs=");
-    kb_debug_hex64(frame->cs);
+    kb_debug_puts(" ret=");
+    kb_debug_hex64(frame->rax);
     kb_debug_puts("\n");
-    if (nr == USER_SYSCALL_TEST)
-        frame->rax = USER_SYSCALL_REPLY;
-    else
-        frame->rax = (uint64_t)-1;
 }
