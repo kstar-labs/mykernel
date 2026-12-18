@@ -192,6 +192,35 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── TTY ioctl pgrp/session test ─────────────────────────────────── */
+
+static void run_ttyioctl_test(void)
+{
+    static const char ok[] = "ttyioctl-ok\n";
+    static const char fail[] = "ttyioctl-failed\n";
+    int pgrp = 1234;
+    int out = 0;
+    long rc;
+
+    rc = syscall3(16, 1, 0x5410, (long)&pgrp); /* TIOCSPGRP */
+    if (rc != 0)
+        goto fail;
+    rc = syscall3(16, 1, 0x540f, (long)&out); /* TIOCGPGRP */
+    if (rc != 0 || out != 1234)
+        goto fail;
+    if (syscall3(16, 1, 0x540e, 0) != 0) /* TIOCSCTTY */
+        goto fail;
+    if (syscall3(16, 1, 0x5422, 0) != 0) /* TIOCNOTTY */
+        goto fail;
+    if (syscall3(16, 1, 0x540f, 0) != -14) /* EFAULT */
+        goto fail;
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+fail:
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
 /* ── /proc/self/exe image tracking test ──────────────────────────── */
 
 static void run_self_ok(void)
@@ -448,6 +477,8 @@ int user_test_main(int argc, char **argv)
         run_waitmany_test();
     else if (argc > 1 && string_equal(argv[1], "self"))
         run_self_exec_test();
+    else if (argc > 1 && string_equal(argv[1], "ttyioctl"))
+        run_ttyioctl_test();
     else if (argc > 1 && string_equal(argv[1], "self-ok"))
         run_self_ok();
     else
