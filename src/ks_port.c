@@ -169,6 +169,8 @@ static const struct ks_host_task_ops g_task_ops = {
     .exit_current = port_exit_current,
     .yield_current = port_yield_current,
     .sleep_until_ns = port_sleep_until_ns,
+    .clone_current = user_process_clone_current,
+    .wait_child = user_process_wait_child,
 };
 
 static const struct ks_host_system_ops g_system_ops = {

@@ -15,6 +15,12 @@ extern void mykernel_enter_user_frame(struct trap_frame *frame,
                                       uint64_t root_pa, uint64_t kstack_top)
     __attribute__((noreturn));
 
+#define ECHILD 10
+#define EAGAIN 11
+#define ENOMEM 12
+#define EINVAL 22
+#define ENOSYS 38
+
 #define USER_MAX_PROCESSES 8U
 #define USER_STACK_PAGE_SIZE 4096U
 
@@ -153,6 +159,144 @@ int user_process_run_init(void)
     process->exited = true;
     process->used = false;
     return status;
+}
+
+static struct user_process *user_process_alloc_slot(void)
+{
+    for (uint32_t i = 0U; i < USER_MAX_PROCESSES; i++) {
+        if (!g_processes[i].used)
+            return &g_processes[i];
+    }
+    return NULL;
+}
+
+static int user_process_slot_index(const struct user_process *process)
+{
+    if (process == NULL)
+        return -1;
+    return (int)(process - g_processes);
+}
+
+int user_process_clone_current(uint64_t flags, uint64_t child_stack,
+                               void *frame_ptr)
+{
+    struct user_process *parent = user_process_current();
+    struct user_process *child;
+    struct user_ext *child_ext;
+    struct kt_task *task;
+    struct kt_task_handle handle;
+    struct kt_task_attr attr;
+    struct trap_frame *parent_frame = (struct trap_frame *)frame_ptr;
+    int slot;
+
+    if (parent == NULL || parent_frame == NULL)
+        return -EINVAL;
+    if ((flags & 0x00000100U) != 0U) /* CLONE_VM / thread creation */
+        return -ENOSYS;
+    if (child_stack != 0U)
+        return -EINVAL;
+    if (parent->has_child)
+        return -EAGAIN;
+
+    child = user_process_alloc_slot();
+    if (child == NULL)
+        return -EAGAIN;
+    slot = user_process_slot_index(child);
+    child_ext = &g_exts[slot];
+    *child = (struct user_process){ 0 };
+    *child_ext = (struct user_ext){ 0 };
+    child->used = true;
+    child->ppid = parent->pid;
+    child->fs_base = parent->fs_base;
+    child->child_slot = -1;
+    if (!user_space_clone(&child->table)) {
+        if (child->table.root_pa != 0U)
+            (void)user_space_destroy_clone(&child->table);
+        *child = (struct user_process){ 0 };
+        return -ENOMEM;
+    }
+
+    child_ext->base.domain = KT_TASK_DOMAIN_UTHREAD;
+    child_ext->base.ops = &g_user_ext_ops;
+    child_ext->process = child;
+    child_ext->start_frame = *parent_frame;
+    child_ext->start_frame.rax = 0U;
+
+    attr = (struct kt_task_attr){ 0 };
+    attr.cpu = 0U;
+    attr.pinned = true;
+    attr.policy = KT_TASK_SCHED_NORMAL;
+    attr.rt_priority = 0U;
+    task = kt_task_create_with_ext(user_task_entry, child, &attr,
+                                   &child_ext->base, "user-child");
+    if (task == NULL) {
+        (void)user_space_destroy_clone(&child->table);
+        *child = (struct user_process){ 0 };
+        *child_ext = (struct user_ext){ 0 };
+        return -EAGAIN;
+    }
+    child->pid = task->id;
+    if (!kt_task_handle_from_task(task, &handle) ||
+        !kt_task_handle_set_affinity(handle, 0U) ||
+        !kt_task_handle_set_weight(handle, KT_SCHED_WEIGHT_DEFAULT) ||
+        !kt_task_handle_enqueue(handle)) {
+        (void)user_space_destroy_clone(&child->table);
+        *child = (struct user_process){ 0 };
+        *child_ext = (struct user_ext){ 0 };
+        return -EAGAIN;
+    }
+    parent->has_child = true;
+    parent->child_pid = child->pid;
+    parent->child_slot = slot;
+    parent->child_handle = handle;
+    return (int)child->pid;
+}
+
+int user_process_wait_child(int pid, int options, int *exit_code,
+                            uint64_t *utime_ns, uint64_t *stime_ns)
+{
+    struct user_process *parent = user_process_current();
+    struct user_process *child;
+    struct user_ext *child_ext;
+    uint64_t irq_flags;
+    int status = 0;
+    int child_pid;
+    bool ok;
+
+    if (parent == NULL || !parent->has_child || parent->child_slot < 0 ||
+        parent->child_slot >= (int)USER_MAX_PROCESSES)
+        return -ECHILD;
+    child = &g_processes[parent->child_slot];
+    child_ext = &g_exts[parent->child_slot];
+    child_pid = (int)parent->child_pid;
+    if (pid > 0 && pid != child_pid)
+        return -ECHILD;
+    if ((options & 1) != 0 && !child->exited)
+        return 0;
+
+    irq_flags = kt_port_irq_save();
+    kt_port_irq_enable();
+    ok = kt_task_handle_join(parent->child_handle, &status);
+    kt_port_irq_restore(irq_flags);
+    if (!ok)
+        return -ECHILD;
+
+    if (child->used) {
+        (void)user_space_destroy_clone(&child->table);
+        *child = (struct user_process){ 0 };
+        *child_ext = (struct user_ext){ 0 };
+    }
+    parent->has_child = false;
+    parent->child_pid = 0U;
+    parent->child_slot = -1;
+    parent->child_handle = (struct kt_task_handle){ 0 };
+    if (exit_code != NULL)
+        *exit_code = status;
+    if (utime_ns != NULL)
+        *utime_ns = 0U;
+    if (stime_ns != NULL)
+        *stime_ns = 0U;
+    return child_pid;
 }
 
 void user_process_context_switch(struct kt_task *prev, struct kt_task *next)
