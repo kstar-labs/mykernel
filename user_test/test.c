@@ -192,6 +192,34 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── /proc/self/exe image tracking test ──────────────────────────── */
+
+static void run_self_ok(void)
+{
+    static const char ok[] = "self-exec-ok\n";
+
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+}
+
+static void run_self_exec_test(void)
+{
+    static const char path[] = "/proc/self/exe";
+    static const char name[] = "/bin/usertest";
+    static const char mode[] = "self-ok";
+    static const char fail[] = "self-exec-failed\n";
+    char *args[3];
+    char *envp[1];
+
+    args[0] = (char *)name;
+    args[1] = (char *)mode;
+    args[2] = 0;
+    envp[0] = 0;
+    (void)syscall3(59, (long)path, (long)args, (long)envp);
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
 /* ── multiple-child wait4(-1) test ───────────────────────────────── */
 
 static void run_waitmany_test(void)
@@ -418,6 +446,10 @@ int user_test_main(int argc, char **argv)
         run_cloexec_test();
     else if (argc > 1 && string_equal(argv[1], "waitmany"))
         run_waitmany_test();
+    else if (argc > 1 && string_equal(argv[1], "self"))
+        run_self_exec_test();
+    else if (argc > 1 && string_equal(argv[1], "self-ok"))
+        run_self_ok();
     else
         run_pdeath_test();
     return 0;
