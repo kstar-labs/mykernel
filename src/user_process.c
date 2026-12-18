@@ -279,8 +279,13 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
 
     if (parent == NULL || parent_frame == NULL)
         return -EINVAL;
-    if ((flags & 0x00000100U) != 0U) /* CLONE_VM / thread creation */
-        return -ENOSYS;
+    if ((flags & CLONE_VM) != 0U) {
+        if ((flags & CLONE_THREAD) != 0U)
+            return -ENOSYS;
+        /* Match native clone(): vfork and non-thread CLONE_VM degrade to fork. */
+        flags &= ~(CLONE_VM | CLONE_VFORK | CLONE_SETTLS |
+                   CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID);
+    }
     if (child_stack != 0U)
         return -EINVAL;
     if (parent->has_child)
