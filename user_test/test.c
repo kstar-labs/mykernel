@@ -192,6 +192,152 @@ static void run_sleep_test(void)
     exit_now(0);
 }
 
+/* ── metadata and read-only ramfs test ───────────────────────────── */
+
+static void run_fsops_test(void)
+{
+    static const char hello[] = "/hello";
+    static const char xpath[] = "/x";
+    static const char ok[] = "fsops-ok\n";
+    static const char fail[] = "fsops-failed\n";
+    char fsbuf[256];
+    char linkbuf[16];
+    int fd;
+    long rc;
+
+    rc = syscall2(137, (long)hello, (long)fsbuf); /* statfs */
+    if (rc != 0)
+        goto fail;
+    fd = (int)syscall3(2, (long)hello, 0, 0); /* open */
+    if (fd < 0)
+        goto fail;
+    rc = syscall2(138, fd, (long)fsbuf); /* fstatfs */
+    if (rc != 0)
+        goto fail_close;
+    if (syscall1(74, fd) != 0) /* fsync */
+        goto fail_close;
+    if (syscall1(75, fd) != 0) /* fdatasync */
+        goto fail_close;
+    if (syscall3(3, fd, 0, 0) != 0)
+        goto fail;
+    if (syscall2(87, (long)hello, 0) != -30) /* unlink EROFS */
+        goto fail;
+    if (syscall2(83, (long)xpath, 0755) != -30) /* mkdir EROFS */
+        goto fail;
+    if (syscall4(267, -100, (long)hello, (long)linkbuf,
+                 sizeof(linkbuf)) != -22) /* not symlink */
+        goto fail;
+    if (syscall2(90, (long)hello, 0600) != -30) /* chmod EROFS */
+        goto fail;
+    if (syscall3(86, (long)hello, (long)xpath, 0) != -30) /* link EROFS */
+        goto fail;
+    if (syscall3(88, (long)hello, (long)xpath, 0) != -30) /* symlink EROFS */
+        goto fail;
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+
+fail_close:
+    (void)syscall3(3, fd, 0, 0);
+fail:
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
+/* ── cwd / dirfd path test ───────────────────────────────────────── */
+
+static void run_cwd_test(void)
+{
+    static const char dev[] = "/dev";
+    static const char bin[] = "/bin";
+    static const char up[] = "../hello";
+    static const char sh[] = "sh";
+    static const char ok[] = "cwd-ok\n";
+    static const char fail[] = "cwd-failed\n";
+    char cwd[16];
+    int dirfd;
+    int fd;
+    long rc;
+
+    if (syscall3(80, (long)dev, 0, 0) != 0)
+        goto fail;
+    rc = syscall3(79, (long)cwd, sizeof(cwd), 0);
+    if (rc != 5 || cwd[0] != '/' || cwd[1] != 'd' || cwd[2] != 'e' ||
+        cwd[3] != 'v' || cwd[4] != '\0')
+        goto fail;
+    fd = (int)syscall3(257, -100, (long)up, 0);
+    if (fd < 0)
+        goto fail;
+    if (syscall3(3, fd, 0, 0) != 0)
+        goto fail;
+    dirfd = (int)syscall3(2, (long)bin, 0, 0);
+    if (dirfd < 0)
+        goto fail;
+    fd = (int)syscall3(257, dirfd, (long)sh, 0);
+    if (fd < 0)
+        goto fail_close_dir;
+    if (syscall3(3, fd, 0, 0) != 0)
+        goto fail_close_dir;
+    if (syscall3(3, dirfd, 0, 0) != 0)
+        goto fail;
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+
+fail_close_dir:
+    (void)syscall3(3, dirfd, 0, 0);
+fail:
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
+/* ── pipe2 test ──────────────────────────────────────────────────── */
+
+static void run_pipe_test(void)
+{
+    static const char msg[] = "pipe!";
+    static const char ok[] = "pipe-ok\n";
+    static const char fail[] = "pipe-failed\n";
+    int fds[2];
+    char buf[8];
+    long rc;
+
+    rc = syscall3(293, (long)fds, 0, 0);
+    if (rc != 0)
+        goto fail;
+    if (syscall3(1, fds[1], (long)msg, 5) != 5)
+        goto fail_close;
+    if (syscall3(0, fds[0], (long)buf, sizeof(buf)) != 5)
+        goto fail_close;
+    for (int i = 0; i < 5; i++) {
+        if (buf[i] != msg[i])
+            goto fail_close;
+    }
+    if (syscall3(3, fds[1], 0, 0) != 0)
+        goto fail_close;
+    if (syscall3(0, fds[0], (long)buf, sizeof(buf)) != 0)
+        goto fail_close;
+    if (syscall3(3, fds[0], 0, 0) != 0)
+        goto fail;
+
+    rc = syscall3(293, (long)fds, 0x800, 0); /* O_NONBLOCK */
+    if (rc != 0)
+        goto fail;
+    if (syscall3(0, fds[0], (long)buf, 1) != -11) /* EAGAIN */
+        goto fail_close;
+    if (syscall3(3, fds[0], 0, 0) != 0)
+        goto fail_close;
+    if (syscall3(3, fds[1], 0, 0) != 0)
+        goto fail;
+    write_text(ok, sizeof(ok) - 1U);
+    exit_now(0);
+
+fail_close:
+    (void)syscall3(3, fds[0], 0, 0);
+    (void)syscall3(3, fds[1], 0, 0);
+fail:
+    write_text(fail, sizeof(fail) - 1U);
+    exit_now(1);
+}
+
 /* ── RLIMIT_NOFILE test ──────────────────────────────────────────── */
 
 struct test_rlimit {
@@ -512,6 +658,12 @@ int user_test_main(int argc, char **argv)
         run_ttyioctl_test();
     else if (argc > 1 && string_equal(argv[1], "rlimit"))
         run_rlimit_test();
+    else if (argc > 1 && string_equal(argv[1], "pipe"))
+        run_pipe_test();
+    else if (argc > 1 && string_equal(argv[1], "cwd"))
+        run_cwd_test();
+    else if (argc > 1 && string_equal(argv[1], "fsops"))
+        run_fsops_test();
     else if (argc > 1 && string_equal(argv[1], "self-ok"))
         run_self_ok();
     else
