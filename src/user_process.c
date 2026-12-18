@@ -343,8 +343,9 @@ int user_process_wait_child(int pid, int options, int *exit_code,
     return child_pid;
 }
 
-int user_process_exec_current(const char *path, char *const argv[],
-                              char *const envp[], void *frame_ptr)
+int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
+                              char *const argv[], char *const envp[],
+                              void *frame_ptr)
 {
     struct user_process *process = user_process_current();
     struct user_process *current;
@@ -356,6 +357,8 @@ int user_process_exec_current(const char *path, char *const argv[],
     uint64_t rsp = 0U;
     uint16_t phnum = 0U;
 
+    (void)dirfd;
+    (void)flags;
     current = process;
     if (current == NULL || frame == NULL || argv == NULL || envp == NULL)
         return -EINVAL;

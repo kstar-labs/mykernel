@@ -35,7 +35,8 @@ int user_process_wait_child(int pid, int options, int *exit_code,
                             uint64_t *stime_ns);
 uint32_t user_process_set_tid_address(uint64_t uaddr);
 void user_process_exit_group(int status);
-int user_process_exec_current(const char *path, char *const argv[],
-                              char *const envp[], void *frame);
+int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
+                              char *const argv[], char *const envp[],
+                              void *frame);
 
 #endif /* MYKERNEL_USER_PROCESS_H */

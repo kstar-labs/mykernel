@@ -668,8 +668,12 @@ struct ks_host_task_ops {
     void (*exit_group_current)(int status);
 
     /* 用宿主文件系统加载并替换当前进程映像；成功时改写 trap frame 并以 0
-       返回，失败返回负 errno 且保持当前进程不变。argv/envp 是内核地址。 */
-    int (*exec_current)(const char *path, char *const argv[], char *const envp[], void *frame);
+       返回，失败返回负 errno 且保持当前进程不变。argv/envp 是内核地址。
+       dirfd/path/flags 同时服务 execve（dirfd=AT_FDCWD, flags=0）和
+       execveat；宿主负责按 dirfd 与 AT_EMPTY_PATH 规则解析 path。 */
+    int (*exec_current)(int dirfd, const char *path, uint64_t flags,
+                        char *const argv[], char *const envp[],
+                        void *frame);
 
     /* 当前用户进程的信号状态；非用户任务返回 NULL。 */
     struct ks_host_signal_state *(*signal_state)(void);
@@ -1057,7 +1061,8 @@ int ks_wait_child(int pid, int options, int *exit_code,
                   uint64_t *stime_ns);
 uint32_t ks_set_tid_address(uint64_t uaddr);
 void ks_exit_group_current(int status);
-int ks_exec_current(const char *path, char *const argv[], char *const envp[], void *frame);
+int ks_exec_current(int dirfd, const char *path, uint64_t flags,
+                    char *const argv[], char *const envp[], void *frame);
 struct ks_host_signal_state *ks_signal_state(void);
 int ks_send_signal(int pid, int tid, int sig);
 int ks_futex_wait(uint64_t uaddr, uint32_t expected, uint64_t deadline_ns);
@@ -1726,6 +1731,7 @@ void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame);
 #if !KS_ENABLE_NATIVE_TASK
 void host_clone_handler(uint64_t regs[6], trap_frame_t *frame);
 void host_execve_handler(uint64_t regs[6], trap_frame_t *frame);
+void host_execveat_handler(uint64_t regs[6], trap_frame_t *frame);
 #endif
 void execve_handler(uint64_t regs[6], trap_frame_t *frame);
 void execveat_handler(uint64_t regs[6], trap_frame_t *frame);
@@ -3405,7 +3411,7 @@ void ks_handler(trap_frame_t *frame)
         break;
 
     case LINUX_SYS_EXECVEAT:
-        regs[0] = (uint64_t)(int64_t)-ENOSYS;
+        host_execveat_handler(regs, frame);
         break;
 #endif
 #endif /* KS_ENABLE_EXEC */
@@ -5599,12 +5605,12 @@ void ks_exit_group_current(int status)
     }
 }
 
-int ks_exec_current(const char *path, char *const argv[],
-                             char *const envp[], void *frame)
+int ks_exec_current(int dirfd, const char *path, uint64_t flags,
+                    char *const argv[], char *const envp[], void *frame)
 {
     if (g_task_ops == NULL || g_task_ops->exec_current == NULL)
         return -ENOSYS;
-    return g_task_ops->exec_current(path, argv, envp, frame);
+    return g_task_ops->exec_current(dirfd, path, flags, argv, envp, frame);
 }
 
 struct ks_host_signal_state *ks_signal_state(void)
@@ -5833,7 +5839,9 @@ static int hostcore_copy_vector(uint64_t uvec, char *out[], uint32_t max,
     return 0;
 }
 
-void host_execve_handler(uint64_t regs[6], trap_frame_t *frame)
+static int64_t hostcore_exec_common(int dirfd, uint64_t upath,
+                                    uint64_t uargv, uint64_t uenvp,
+                                    uint64_t flags, trap_frame_t *frame)
 {
     char path[512];
     char *arg_store = NULL;
@@ -5842,11 +5850,12 @@ void host_execve_handler(uint64_t regs[6], trap_frame_t *frame)
     char **env_ptrs = NULL;
     int64_t rc;
 
-    if (copy_string_from_user((const char *)(uintptr_t)regs[0], path,
-                              (int)sizeof(path)) < 0) {
-        regs[0] = (uint64_t)(int64_t)-EFAULT;
-        return;
-    }
+    if (copy_string_from_user((const char *)(uintptr_t)upath, path,
+                              (int)sizeof(path)) < 0)
+        return -EFAULT;
+    if ((flags & AT_EMPTY_PATH) != 0U && path[0] != '\0')
+        return -EINVAL;
+
     arg_store = ks_alloc(HOST_EXEC_ARG_BUF_SIZE);
     arg_ptrs = ks_alloc((HOST_EXEC_MAX_ARGC + 1U) * sizeof(char *));
     env_store = ks_alloc(HOST_EXEC_ENV_BUF_SIZE);
@@ -5856,15 +5865,15 @@ void host_execve_handler(uint64_t regs[6], trap_frame_t *frame)
         rc = -ENOMEM;
         goto out;
     }
-    rc = hostcore_copy_vector(regs[1], arg_ptrs, HOST_EXEC_MAX_ARGC,
+    rc = hostcore_copy_vector(uargv, arg_ptrs, HOST_EXEC_MAX_ARGC,
                               arg_store, HOST_EXEC_ARG_BUF_SIZE);
     if (rc < 0)
         goto out;
-    rc = hostcore_copy_vector(regs[2], env_ptrs, HOST_EXEC_MAX_ENVC,
+    rc = hostcore_copy_vector(uenvp, env_ptrs, HOST_EXEC_MAX_ENVC,
                               env_store, HOST_EXEC_ENV_BUF_SIZE);
     if (rc < 0)
         goto out;
-    rc = ks_exec_current(path, arg_ptrs, env_ptrs, frame);
+    rc = ks_exec_current(dirfd, path, flags, arg_ptrs, env_ptrs, frame);
 out:
     if (arg_store != NULL)
         ks_free(arg_store);
@@ -5874,7 +5883,29 @@ out:
         ks_free(env_store);
     if (env_ptrs != NULL)
         ks_free(env_ptrs);
-    regs[0] = (uint64_t)rc;
+    return rc;
+}
+
+void host_execve_handler(uint64_t regs[6], trap_frame_t *frame)
+{
+    regs[0] = (uint64_t)hostcore_exec_common(AT_FDCWD, regs[0], regs[1],
+                                             regs[2], 0U, frame);
+}
+
+void host_execveat_handler(uint64_t regs[6], trap_frame_t *frame)
+{
+    uint64_t flags = regs[4];
+
+    if ((flags & ~((uint64_t)AT_EMPTY_PATH | (uint64_t)AT_SYMLINK_NOFOLLOW)) != 0U) {
+        regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
+    if (regs[1] == 0U) {
+        regs[0] = (uint64_t)(int64_t)-EFAULT;
+        return;
+    }
+    regs[0] = (uint64_t)hostcore_exec_common((int)(int32_t)regs[0], regs[1],
+                                             regs[2], regs[3], flags, frame);
 }
 #endif /* KS_ENABLE_EXEC */
 
