@@ -17,8 +17,18 @@
 
 #define PTE_ADDR_MASK 0x000FFFFFFFFFF000ULL
 
+#define PTE_PRESENT 1ULL
+#define PTE_WRITE   2ULL
+#define PTE_USER    4ULL
+#define PTE_HUGE    0x80ULL
+
 static struct km_pgtable g_user_table;
 static bool g_user_ready;
+
+static uint64_t *ptable_ptr(uint64_t pa)
+{
+    return (uint64_t *)(uintptr_t)km_host_phys_to_virt(pa);
+}
 
 static km_status_t user_table_alloc(void *ctx, size_t bytes, size_t align,
                                     uint64_t *out_pa)
@@ -63,6 +73,23 @@ static const struct km_pgtable_page_ops g_user_page_ops = {
     .free_table = user_table_free,
     .flush_tlb = user_tlb_flush,
 };
+
+static bool clone_map_page(struct km_pgtable *child, uint64_t va, uint64_t pa,
+                           bool write)
+{
+    struct km_pte_attrs attrs = {
+        .read = true,
+        .write = write,
+        .execute = true,
+        .user = true,
+        .global = false,
+        .accessed = false,
+        .dirty = false,
+    };
+
+    return km_pgtable_map_page(child, &g_user_page_ops, va, pa, &attrs) == KM_OK;
+}
+
 
 static void user_space_fail(const char *what, km_status_t status)
 {
@@ -130,6 +157,142 @@ bool user_space_unmap_page(uint64_t va)
     if (km_pgtable_unmap_page(&g_user_table, &g_user_page_ops, va) != KM_OK)
         return false;
     return mykernel_free_pages(pa, 1U);
+}
+
+bool user_space_clone(struct km_pgtable *child)
+{
+    uint64_t *parent_root;
+    uint64_t *child_root;
+    uint64_t parent_low;
+    uint64_t *parent_pdpt;
+    uint64_t *child_pdpt;
+
+    if (child == NULL || g_user_table.root_pa == 0U)
+        return false;
+    if (km_pgtable_alloc_root(child, &km_page_format_x86_64_4level,
+                              &g_user_page_ops) != KM_OK)
+        return false;
+    parent_root = ptable_ptr(g_user_table.root_pa);
+    child_root = ptable_ptr(child->root_pa);
+    for (size_t i = 1U; i < 512U; i++)
+        child_root[i] = parent_root[i];
+
+    parent_low = parent_root[0] & PTE_ADDR_MASK;
+    if (parent_low == 0U)
+        return false;
+    parent_pdpt = ptable_ptr(parent_low);
+    for (size_t i = 0U; i < 512U; i++) {
+        uint64_t pdpte;
+        uint64_t *parent_pd;
+
+        if (i == 3U)
+            continue;
+        pdpte = parent_pdpt[i];
+        if ((pdpte & PTE_PRESENT) == 0U || (pdpte & PTE_HUGE) != 0U)
+            continue;
+        parent_pd = ptable_ptr(pdpte & PTE_ADDR_MASK);
+        for (size_t j = 0U; j < 512U; j++) {
+            uint64_t pde = parent_pd[j];
+            uint64_t *parent_pt;
+
+            if ((pde & PTE_PRESENT) == 0U || (pde & PTE_HUGE) != 0U)
+                continue;
+            parent_pt = ptable_ptr(pde & PTE_ADDR_MASK);
+            for (size_t k = 0U; k < 512U; k++) {
+                uint64_t pte = parent_pt[k];
+                uint64_t old_pa;
+                uint64_t new_pa;
+                uint64_t va;
+                const uint8_t *src;
+                uint8_t *dst;
+
+                if ((pte & PTE_PRESENT) == 0U || (pte & PTE_USER) == 0U)
+                    continue;
+                old_pa = pte & PTE_ADDR_MASK;
+                new_pa = mykernel_alloc_pages(1U);
+                if (new_pa == 0U)
+                    return false;
+                src = (const uint8_t *)(uintptr_t)km_host_phys_to_virt(old_pa);
+                dst = (uint8_t *)(uintptr_t)km_host_phys_to_virt(new_pa);
+                for (uint64_t n = 0U; n < KM_PAGE_SIZE; n++)
+                    dst[n] = src[n];
+                va = ((uint64_t)i << 30) | ((uint64_t)j << 21) |
+                     ((uint64_t)k << 12);
+                if (!clone_map_page(child, va, new_pa,
+                                    (pte & PTE_WRITE) != 0U)) {
+                    (void)mykernel_free_pages(new_pa, 1U);
+                    return false;
+                }
+            }
+        }
+    }
+
+    /* The LAPIC/IOAPIC window stays the shared supervisor boot window. */
+    child_pdpt = ptable_ptr(child_root[0] & PTE_ADDR_MASK);
+    child_pdpt[3] = parent_pdpt[3];
+    return true;
+}
+
+bool user_space_destroy_clone(struct km_pgtable *child)
+{
+    uint64_t *child_root;
+    uint64_t child_low;
+    uint64_t *child_pdpt;
+
+    if (child == NULL || child->root_pa == 0U)
+        return false;
+    child_root = ptable_ptr(child->root_pa);
+    child_low = child_root[0] & PTE_ADDR_MASK;
+    if (child_low != 0U) {
+        child_pdpt = ptable_ptr(child_low);
+        for (size_t i = 0U; i < 512U; i++) {
+            uint64_t pdpte;
+            uint64_t *child_pd;
+
+            if (i == 3U)
+                continue;
+            pdpte = child_pdpt[i];
+            if ((pdpte & PTE_PRESENT) == 0U || (pdpte & PTE_HUGE) != 0U)
+                continue;
+            child_pd = ptable_ptr(pdpte & PTE_ADDR_MASK);
+            for (size_t j = 0U; j < 512U; j++) {
+                uint64_t pde = child_pd[j];
+                uint64_t *child_pt;
+
+                if ((pde & PTE_PRESENT) == 0U || (pde & PTE_HUGE) != 0U)
+                    continue;
+                child_pt = ptable_ptr(pde & PTE_ADDR_MASK);
+                for (size_t k = 0U; k < 512U; k++) {
+                    uint64_t pte = child_pt[k];
+
+                    if ((pte & PTE_PRESENT) == 0U ||
+                        (pte & PTE_USER) == 0U)
+                        continue;
+                    (void)mykernel_free_pages(pte & PTE_ADDR_MASK, 1U);
+                }
+            }
+        }
+    }
+    /* Clear shared kernel entries and the shared LAPIC window before destroy. */
+    if (child_low != 0U) {
+        child_pdpt = ptable_ptr(child_low);
+        child_pdpt[3] = 0U;
+    }
+    for (size_t i = 1U; i < 512U; i++)
+        child_root[i] = 0U;
+    return km_pgtable_destroy(child, &g_user_page_ops) == KM_OK;
+}
+
+void user_space_get_table(struct km_pgtable *out)
+{
+    if (out != NULL)
+        *out = g_user_table;
+}
+
+void user_space_set_table(const struct km_pgtable *in)
+{
+    if (in != NULL)
+        g_user_table = *in;
 }
 
 bool user_space_copy_from_user(void *dst, const void *src, size_t len)

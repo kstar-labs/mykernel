@@ -66,3 +66,8 @@ void tss_set_rsp0(uintptr_t rsp0)
 {
     g_bsp_tss.rsp0 = (uint64_t)rsp0;
 }
+
+uintptr_t tss_get_rsp0(void)
+{
+    return (uintptr_t)g_bsp_tss.rsp0;
+}

@@ -4,5 +4,6 @@
 #include "ktypes.h"
 
 void mykernel_cpu_enable_sse(void);
+void mykernel_load_cr3(uint64_t root_pa);
 
 #endif /* MYKERNEL_CPU_H */

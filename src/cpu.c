@@ -15,3 +15,8 @@ void mykernel_cpu_enable_sse(void)
     cr4 |= (1ULL << 9) | (1ULL << 10);  /* OSFXSR | OSXMMEXCPT */
     __asm__ volatile("mov %0, %%cr4" : : "r"(cr4) : "memory");
 }
+
+void mykernel_load_cr3(uint64_t root_pa)
+{
+    __asm__ volatile("mov %0, %%cr3" : : "r"(root_pa) : "memory");
+}

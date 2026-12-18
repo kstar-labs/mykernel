@@ -3,11 +3,17 @@
 
 #include "ktypes.h"
 
+struct km_pgtable;
+
 #define USER_STACK_TOP   0x0000000007FFF0000ULL
 #define USER_STACK_PAGES 16U
 
 /* Build and verify the per-process user page-table root and stack. */
 void user_space_init(void);
+bool user_space_clone(struct km_pgtable *child);
+bool user_space_destroy_clone(struct km_pgtable *child);
+void user_space_get_table(struct km_pgtable *out);
+void user_space_set_table(const struct km_pgtable *in);
 uint64_t user_space_root_pa(void);
 uint64_t user_space_stack_top(void);
 uint64_t user_space_alloc_map_page(uint64_t va, bool write, bool execute);
