@@ -91,6 +91,43 @@ static bool clone_map_page(struct km_pgtable *child, uint64_t va, uint64_t pa,
 }
 
 
+static bool user_space_map_sigret_page(struct km_pgtable *table)
+{
+    static const uint8_t code[] = {
+        0xB8U, 0x0FU, 0x00U, 0x00U, 0x00U, /* mov $15, %eax */
+        0x0FU, 0x05U,                        /* syscall */
+    };
+    struct km_pte_attrs attrs;
+    uint64_t pa;
+    uint8_t *page;
+
+    if (table == NULL || table->root_pa == 0U)
+        return false;
+    pa = mykernel_alloc_pages(1U);
+    if (pa == 0U)
+        return false;
+    page = (uint8_t *)(uintptr_t)km_host_phys_to_virt(pa);
+    for (uint64_t i = 0U; i < KM_PAGE_SIZE; i++)
+        page[i] = 0U;
+    for (uint64_t i = 0U; i < sizeof(code); i++)
+        page[i] = code[i];
+    attrs = (struct km_pte_attrs){
+        .read = true,
+        .write = false,
+        .execute = true,
+        .user = true,
+        .global = false,
+        .accessed = false,
+        .dirty = false,
+    };
+    if (km_pgtable_map_page(table, &g_user_page_ops, USER_SIGRET_PAGE, pa,
+                            &attrs) != KM_OK) {
+        (void)mykernel_free_pages(pa, 1U);
+        return false;
+    }
+    return true;
+}
+
 static bool user_space_map_page_in(struct km_pgtable *table, uint64_t va,
                                    bool write, bool execute)
 {
@@ -482,6 +519,10 @@ void user_space_init(void)
             kb_system_poweroff();
         }
     }
+    if (!user_space_map_sigret_page(&g_user_table)) {
+        kb_debug_puts("user: sigreturn page mapping failed\n");
+        kb_system_poweroff();
+    }
 
     /* Keep the low LAPIC/IOAPIC supervisor window in the private low PDPT. */
     user_space_install_boot_low_window(g_user_table.root_pa);
@@ -539,6 +580,10 @@ bool user_space_create(struct km_pgtable *out)
             (void)user_space_destroy_clone(&table);
             return false;
         }
+    }
+    if (!user_space_map_sigret_page(&table)) {
+        (void)user_space_destroy_clone(&table);
+        return false;
     }
     user_space_install_boot_low_window(table.root_pa);
     *out = table;

@@ -7,6 +7,7 @@ struct km_pgtable;
 
 #define USER_STACK_TOP   0x0000000007FFF0000ULL
 #define USER_STACK_PAGES 16U
+#define USER_SIGRET_PAGE 0x0000000007FF00000ULL
 
 /* Build and verify the per-process user page-table root and stack. */
 void user_space_init(void);

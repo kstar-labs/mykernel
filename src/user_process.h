@@ -5,6 +5,7 @@
 
 struct kt_task;
 struct ks_host_task_policy;
+struct ks_host_signal_state;
 
 /* One-time per-CPU user-mode setup after the IDT/task subsystem is ready. */
 void user_process_init(void);
@@ -36,6 +37,12 @@ int user_process_setgroups(const uint32_t *groups, uint32_t count);
 struct ks_host_task_policy *user_process_task_policy(void);
 struct ks_host_task_policy *user_process_task_policy_by_pid(
     int pid, uint32_t *uid, uint32_t *euid);
+struct ks_host_signal_state *user_process_signal_state(void);
+int user_process_send_signal(int pid, int tid, int sig);
+uint64_t user_process_signal_mask_get(void);
+void user_process_signal_mask_set(uint64_t mask);
+uint64_t user_process_signal_saved_mask_get(void);
+void user_process_signal_saved_mask_set(uint64_t mask);
 uint32_t user_process_process_count(void);
 uint64_t user_process_current_fs_base(void);
 int user_process_set_fs_base(uint64_t base);

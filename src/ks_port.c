@@ -128,6 +128,11 @@ static uint64_t port_page_size(void)
     return KM_PAGE_SIZE;
 }
 
+static uint64_t port_sigret_page(void)
+{
+    return USER_SIGRET_PAGE;
+}
+
 static void *port_alloc(uint64_t size)
 {
     if (size == 0U)
@@ -148,6 +153,7 @@ static const struct ks_host_memory_ops g_memory_ops = {
     .copy_string_to_user = port_copy_string_to_user,
     .user_range_accessible = port_user_range_accessible,
     .page_size = port_page_size,
+    .sigret_page = port_sigret_page,
     .brk = user_memory_brk,
     .sbrk = user_memory_sbrk,
     .mmap = user_memory_mmap,
@@ -193,6 +199,12 @@ static const struct ks_host_task_ops g_task_ops = {
     .setgroups = user_process_setgroups,
     .task_policy = user_process_task_policy,
     .task_policy_by_pid = user_process_task_policy_by_pid,
+    .signal_state = user_process_signal_state,
+    .send_signal = user_process_send_signal,
+    .signal_mask_get = user_process_signal_mask_get,
+    .signal_mask_set = user_process_signal_mask_set,
+    .signal_saved_mask_get = user_process_signal_saved_mask_get,
+    .signal_saved_mask_set = user_process_signal_saved_mask_set,
     .current_is_user_process = port_is_user_process,
     .process_count = port_process_count,
     .current_fs_base = port_current_fs_base,

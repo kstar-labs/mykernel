@@ -6450,7 +6450,17 @@ fail:
 
 void signal_deliver_from_trap(void *frame_ptr)
 {
+#if ARCH_X86_64
+    trap_frame_t *frame = (trap_frame_t *)frame_ptr;
+
+    if (frame == NULL || !ks_current_is_user_process())
+        return;
+    if ((frame->cs & 3U) != 3U)
+        return;
+    deliver_pending_signals(NULL, frame);
+#else
     (void)frame_ptr;
+#endif
 }
 
 void sigaction_handler(uint64_t regs[6], task_t *current)
@@ -6622,6 +6632,10 @@ void kill_handler(uint64_t regs[6], task_t *current)
         regs[0] = (uint64_t)(int64_t)-EINVAL;
         return;
     }
+    if (sig == 0) {
+        regs[0] = 0U;
+        return;
+    }
     rc = ks_send_signal(pid, 0, sig);
     regs[0] = (uint64_t)rc;
 }
@@ -6634,6 +6648,10 @@ void tkill_handler(uint64_t regs[6])
 
     if (sig < 0 || sig > (int)KS_NSIG) {
         regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
+    if (sig == 0) {
+        regs[0] = 0U;
         return;
     }
     rc = ks_send_signal(0, tid, sig);
@@ -6649,6 +6667,10 @@ void tgkill_handler(uint64_t regs[6])
 
     if (sig < 0 || sig > (int)KS_NSIG) {
         regs[0] = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
+    if (sig == 0) {
+        regs[0] = 0U;
         return;
     }
     rc = ks_send_signal(tgid, tid, sig);

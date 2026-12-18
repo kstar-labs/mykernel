@@ -39,12 +39,16 @@ struct user_process {
     uint32_t ngroups;
     uint32_t groups[USER_MAX_GROUPS];
     struct ks_host_task_policy policy;
+    struct ks_host_signal_state signal;
+    uint64_t signal_mask;
+    uint64_t signal_saved_mask;
     bool used;
     bool exited;
     bool has_child;
     uint32_t child_pid;
     int child_slot;
     struct kt_task_handle child_handle;
+    struct kt_task_handle self_handle;
     uint64_t ctid_ptr;
 };
 
@@ -205,6 +209,7 @@ int user_process_run_init(void)
     process->sid = process->pid;
     if (!kt_task_handle_from_task(task, &handle))
         return -1;
+    process->self_handle = handle;
     if (!kt_task_handle_set_affinity(handle, 0U) ||
         !kt_task_handle_set_weight(handle, KT_SCHED_WEIGHT_DEFAULT))
         return -1;
@@ -303,6 +308,17 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
     child->policy.pdeathsig = 0U;
     child->policy.robust_list = 0U;
     child->policy.start_time_ns = kt_time_now_ns();
+    child->signal = parent->signal;
+    child->signal.pending = 0U;
+    for (uint32_t i = 0U; i < KS_NSIG; i++)
+        child->signal.pending_tid[i] = 0U;
+    child->signal.frame_sp = 0U;
+    child->signal.restart_syscall_nr = 0U;
+    child->signal.restart_rip = 0U;
+    child->signal_mask = parent->signal_mask;
+    child->signal_saved_mask = 0U;
+    child->signal.blocked = child->signal_mask;
+    child->signal.saved_blocked = 0U;
     child->fs_base = (flags & CLONE_SETTLS) != 0U ? tls : parent->fs_base;
     child->ctid_ptr = (flags & CLONE_CHILD_CLEARTID) != 0U ? child_tidptr : 0U;
     child->child_slot = -1;
@@ -348,6 +364,7 @@ int user_process_clone_current(uint64_t flags, uint64_t child_stack,
         (void)user_space_copy_to_user((void *)(uintptr_t)parent_tidptr,
                                       &child_pid, sizeof(child_pid));
     }
+    child->self_handle = handle;
     parent->has_child = true;
     parent->child_pid = child->pid;
     parent->child_slot = slot;
@@ -447,6 +464,22 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
     current->table = new_table;
     current->fs_base = 0U;
     current->policy.robust_list = 0U;
+    {
+        for (uint32_t i = 0U; i < KS_NSIG; i++) {
+            if (current->signal.actions[i].handler != KS_SIG_IGN)
+                current->signal.actions[i] =
+                    (struct ks_host_sigaction){ 0 };
+        }
+        current->signal.pending = 0U;
+        for (uint32_t i = 0U; i < KS_NSIG; i++)
+            current->signal.pending_tid[i] = 0U;
+        current->signal.frame_sp = 0U;
+        current->signal.restart_syscall_nr = 0U;
+        current->signal.restart_rip = 0U;
+        current->signal_saved_mask = 0U;
+        current->signal.blocked = current->signal_mask;
+        current->signal.saved_blocked = 0U;
+    }
     mykernel_set_fs_base(0U);
     mykernel_load_cr3(new_table.root_pa);
     if (old_table.root_pa != 0U)
@@ -587,6 +620,107 @@ struct ks_host_task_policy *user_process_task_policy_by_pid(
     if (euid != NULL)
         *euid = process->euid;
     return &process->policy;
+}
+
+struct ks_host_signal_state *user_process_signal_state(void)
+{
+    struct user_process *process = user_process_current();
+
+    return process != NULL ? &process->signal : NULL;
+}
+
+static void user_process_signal_deliver_one(struct user_process *target, int sig)
+{
+    struct user_process *current = user_process_current();
+
+    if (target == NULL || sig <= 0 || sig > (int)KS_NSIG)
+        return;
+    target->signal.pending |= 1ULL << (uint32_t)(sig - 1);
+    target->signal.pending_tid[sig - 1] = 0U;
+    if (target != current &&
+        kt_task_handle_is_valid(target->self_handle))
+        (void)kt_task_handle_unblock(target->self_handle);
+}
+
+int user_process_send_signal(int pid, int tid, int sig)
+{
+    struct user_process *current = user_process_current();
+    struct user_process *target;
+    int count = 0;
+
+    if (current == NULL)
+        return -ESRCH;
+    if (sig < 0 || sig > (int)KS_NSIG)
+        return -EINVAL;
+    if (sig == 0)
+        return 0;
+    if (tid != 0) {
+        target = user_process_find((uint32_t)tid);
+        if (target == NULL)
+            return -ESRCH;
+        if (pid > 0 && (uint32_t)pid != target->pid)
+            return -ESRCH;
+        user_process_signal_deliver_one(target, sig);
+        return 0;
+    }
+    if (pid > 0) {
+        target = user_process_find((uint32_t)pid);
+        if (target == NULL)
+            return -ESRCH;
+        user_process_signal_deliver_one(target, sig);
+        return 0;
+    }
+    {
+        uint32_t pgid;
+
+        if (pid == 0 || pid == -1)
+            pgid = current->pgid;
+        else if (pid < -1)
+            pgid = (uint32_t)(-(int64_t)pid);
+        else
+            return -ESRCH;
+        for (uint32_t i = 0U; i < USER_MAX_PROCESSES; i++) {
+            if (!g_processes[i].used || g_processes[i].pgid != pgid)
+                continue;
+            user_process_signal_deliver_one(&g_processes[i], sig);
+            count++;
+        }
+    }
+    return count > 0 ? 0 : -ESRCH;
+}
+
+uint64_t user_process_signal_mask_get(void)
+{
+    struct user_process *process = user_process_current();
+
+    return process != NULL ? process->signal_mask : 0U;
+}
+
+void user_process_signal_mask_set(uint64_t mask)
+{
+    struct user_process *process = user_process_current();
+
+    if (process != NULL) {
+        process->signal_mask = mask;
+        process->signal.blocked = mask;
+    }
+}
+
+uint64_t user_process_signal_saved_mask_get(void)
+{
+    struct user_process *process = user_process_current();
+
+    return process != NULL ? process->signal_saved_mask : 0U;
+}
+
+void user_process_signal_saved_mask_set(uint64_t mask)
+{
+    struct user_process *process = user_process_current();
+
+    if (process != NULL) {
+        process->signal_saved_mask = mask;
+        process->signal.saved_blocked = mask;
+    }
 }
 
 static bool user_process_group_exists(uint32_t pgid)
