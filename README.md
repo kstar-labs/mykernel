@@ -140,7 +140,13 @@ ks: user exit status=0x0000000000000000
 ## 目录结构
 
 ```text
-src/                        内核与宿主 port 源码
+src/main.c                  内核入口
+src/arch/                   x86_64 架构入口、IDT/trap/TSS/CPU/SMP/LAPIC
+src/core/                   内存、串口、backtrace 等核心服务
+src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
+src/fs/                     ramfs 实现
+src/host/                   kb/km/kt/ks host ports 和注册
+src/user/                   用户进程、地址空间、ELF 加载和用户模式
 targets/                    KPM target 构建图
 linker/                     x86_64 内核链接脚本
 user_test/                  嵌入式测试 ELF 的小程序

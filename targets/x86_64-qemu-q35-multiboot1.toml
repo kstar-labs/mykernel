@@ -70,6 +70,15 @@ sources = ["src"]
 deps = ["kb", "km", "kt", "ks"]
 needs = ["user_test"]
 profile = "kernel"
+include = [
+  "src",
+  "src/arch",
+  "src/core",
+  "src/embed",
+  "src/fs",
+  "src/host",
+  "src/user",
+]
 
 [[link_target]]
 name = "hello"
