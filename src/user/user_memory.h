@@ -3,6 +3,10 @@
 
 #include "ktypes.h"
 
+#define USER_BRK_BASE  0x0000000070000000ULL
+#define USER_MAP_BASE  0x0000000071000000ULL
+#define USER_MAP_LIMIT 0x000000007F000000ULL
+
 void *user_memory_brk(void *addr);
 void *user_memory_sbrk(int64_t increment);
 uint64_t user_memory_mmap(uint64_t addr, uint64_t len, int prot, int flags,

@@ -8,7 +8,8 @@
 - 建立用户页表，进入 ring3，运行 ELF64 用户程序；
 - 通过 `ks` 分发 Linux syscall；
 - 提供只读 ramfs；
-- 启动可交互 BusyBox shell，执行 `ls`、`pwd`、`echo` 等命令。
+- 通过 `kt task_ext` 管理用户任务，支持 `fork`/`wait` 和 `ks execve`；
+- 启动可交互 BusyBox shell；嵌入的 83 个 applet 都暴露在 `/bin/` 下。
 
 目标不是替代 Linux，而是展示一套逐步搭建的、可运行真实用户态程序的极简内核：
 
@@ -43,13 +44,24 @@ kpm run
 
 ```text
 ~ # ls
-bin  dev  hello
+bin  dev  etc  hello  mnt
 ~ # ls /bin
-busybox  cat  echo  ls  sh
+[  [[  ash  awk  ...  whoami  xargs  usertest
+~ # busybox --list | wc -l
+83
 ~ # pwd
 /
 ~ # echo done
 done
+~ # cat /hello
+hello from rootfs
+~ # echo hello | grep hell
+hello
+~ # seq 1 5 | tail -2
+4
+5
+~ # whoami
+root
 ~ # exit
 ```
 
@@ -93,8 +105,8 @@ kt: kt demo complete
 kt: entering embedded user ELF
 syscall: MSRs configured
 /bin/sh: can't access tty; job control turned off
-~ # ls /bin
-busybox  cat  echo  ls  sh
+~ # ls
+bin  dev  etc  hello  mnt
 ~ # pwd
 /
 ~ # echo done
@@ -114,14 +126,27 @@ ks: user exit status=0x0000000000000000
 - `SYSCALL` 入口，使用 `iretq` 返回用户态。
 - `ks` Linux syscall 分发，以及用户指针 copy/check。
 - ELF64 `ET_EXEC` loader、Linux 风格初始栈（argc/argv/envp/auxv）。
-- 只读 ramfs：`/`、`/bin`、`/dev`、`/hello`、`/bin/busybox` 等。
-- BusyBox 1.37.0 静态镜像，使用 standalone shell。
-- 交互式命令：`ls`、`ls /bin`、`pwd`、`echo`、`exit` 等。
+- 只读 ramfs：`/`、`/bin`、`/dev`、`/etc`、`/hello`、`/mnt` 等；
+  `/etc/passwd`、`/etc/group` 提供 root 用户信息。
+- BusyBox 1.37.0 静态镜像，使用 standalone shell；内嵌 83 个 applet，
+  全部以 `/bin/<applet>` 形式暴露。
+- 用户任务通过 `kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）挂接；任务切换时同步
+  用户页表、TSS 内核栈和 FS base。
+- `fork`/`wait` 使用真实 `kt` 任务和 `kt_task_handle` 回收，不再使用同步子进程。
+- 通过 `ks` 的 `exec_current` 宿主操作支持 `execve`，可从 shell 执行
+  `/bin` 下的所有 BusyBox applet。
+- 交互式命令：`ls`、`cat`、`grep`、`sed`、`awk`、`seq`、`wc`、`whoami`、`vi`、`exit` 等。
 
 ## 目录结构
 
 ```text
-src/                        内核与宿主 port 源码
+src/main.c                  内核入口
+src/arch/                   x86_64 架构入口、IDT/trap/TSS/CPU/SMP/LAPIC
+src/core/                   内存、串口、backtrace 等核心服务
+src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
+src/fs/                     ramfs 实现
+src/host/                   kb/km/kt/ks host ports 和注册
+src/user/                   用户进程、地址空间、ELF 加载和用户模式
 targets/                    KPM target 构建图
 linker/                     x86_64 内核链接脚本
 user_test/                  嵌入式测试 ELF 的小程序
@@ -133,13 +158,19 @@ third_party/busybox/        BusyBox 源码与构建配置
 ## 已知限制
 
 - 当前实现是教学/演示性质，不是生产内核。
-- 没有真正的多进程调度：`fork` 是同步子进程模型，适合当前简单前台命令。
-- `execve` 尚未实现，因此需要 exec 的 applet 还没有完整支持。
-- rootfs 是只读虚拟 ramfs；`chdir`、真实当前目录、文件创建和写入尚未实现。
-- `fork`/`wait` 已支持简单的 `ls` 路径，但管道、后台任务和作业控制尚未实现。
+- 用户任务目前只支持 CPU0；`CLONE_VM` 线程和跨 CPU 用户任务尚未实现。
+- 后台任务和作业控制尚未实现；前台 `fork`/`exec`、管道和多子进程 `wait` 可用。
+- `execve` 目前从 ramfs 加载嵌入的 BusyBox/usertest 镜像（`/proc/self/exe` 和
+  `/bin/*` 路径），还不支持任意 ELF。
+- rootfs 是只读虚拟 ramfs；文件创建和写入尚未实现，`chdir`/`getcwd` 已有最小实现。
+  `vi` 可以交互查看/编辑内存缓冲区，但 `:w`/`:wq` 会因只读 rootfs 返回 EROFS。
+- `/proc` 尚未实现，`ps`、`free` 等依赖 `/proc` 的 applet 会报告缺失；
+  `ifconfig`、`ip`、`ping`、`nc`、`route`、`wget` 等网络 applet 需要后续 host net。
+- 当前嵌入的 BusyBox 配置包含 83 个 applet；`df`、`ln` 等未编入，需要重新构建
+  BusyBox 镜像。
 - `TIOCGPGRP`、`getpgrp`、`setpgid` 等作业控制接口未实现，因此交互 shell 启动时会
   显示 `can't access tty; job control turned off`，但命令可以正常运行。
-- 还没有文件系统、网络、块设备、通用驱动框架和 rootfs 镜像。
+- 还没有可写文件系统、网络、块设备和通用驱动框架。
 - 当前所有用户页都可执行；`EFER.NXE` 尚未启用。
 
 ## 第三方组件

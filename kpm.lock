@@ -10,22 +10,22 @@ name = "x86_64-qemu-q35-multiboot1"
 arch = "x86_64"
 platform = "qemu-q35"
 boot = "multiboot1"
-config_hash = "e71b5937cac6bfb7421741b8af740414e06c62f1b08523c9f84e6d57d58949b4"
+config_hash = "9e4f1ff5f73fd8febf91ff607fcfd457ce5a6db530648adf1396b64fae8e3885"
 
 [[package]]
 name = "kb"
-version = "0.2.0"
+version = "0.4.0"
 license = "MIT"
 contract = "kb-1"
 repository = "https://github.com/pengzechen/kboot-lab"
-source = "git:https://cxc.net.cn/kpm/git/kb.git"
-source_commit = "3d59759d2d6752fba6c254650294c18eeae61c9e"
+source = "path:/home/ajax/Desktop/Project/Kernel/kboot-lab"
+source_commit = "0c8b63e319f63a1124c17d210be3c704d59f64b4"
 source_dirty = false
 generator = ["make", "single-header"]
-generator_version = "0.2.0"
+generator_version = "0.4.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "8cde863ccb518e4e641c596a401b89d2917fbfa8767b2ccb8ee191580401277a"
+manifest_hash = "da52de301355fd80a964ef1b11ffe537cef7ab7b7ac30e89f334cffc25dee7f1"
 
 [[package]]
 name = "ktypes"
@@ -48,8 +48,8 @@ version = "0.3.0"
 license = "MIT"
 contract = "km-host-1"
 repository = "https://github.com/pengzechen/mem-lab"
-source = "git:https://cxc.net.cn/kpm/git/km.git"
-source_commit = "5ad89138d19fc8671b1d422db7ddb282dfe1a7e0"
+source = "git:https://github.com/pengzechen/mem-lab#2dd997217dec34d129e68017cfb3ba7bf927045c"
+source_commit = "2dd997217dec34d129e68017cfb3ba7bf927045c"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.3.0"
@@ -63,8 +63,8 @@ version = "0.1.0"
 license = "MIT"
 contract = "kt-host-1"
 repository = "https://github.com/pengzechen/task-lab"
-source = "git:https://cxc.net.cn/kpm/git/kt.git"
-source_commit = "f0a0c6119c44162e1ac61a5a0e8e73f8aed8d075"
+source = "git:https://github.com/pengzechen/task-lab#bfbec57fa452e6f4c370994839851cf4755b668b"
+source_commit = "bfbec57fa452e6f4c370994839851cf4755b668b"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.1.0"
@@ -78,26 +78,38 @@ version = "0.3.0"
 license = "MIT"
 contract = "ks-host-1"
 repository = "https://github.com/pengzechen/ks-lab"
-source = "git:https://cxc.net.cn/kpm/git/ks.git"
-source_commit = "2fdac6293085d19bd91c8fd893dca5d61fce64c1"
+source = "git:https://github.com/pengzechen/ks-lab#d00efd3a4987a0ca5e889760a4b43f7e32690d4c"
+source_commit = "d00efd3a4987a0ca5e889760a4b43f7e32690d4c"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.3.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "076924c1c93120d1cae6188b63a6022942828ea86e5fa5685465cfd9a5fb7595"
+manifest_hash = "ff4727220afdc8b28d70143176e5fc820dca5ce05e37d2b2dfa60168829f151c"
 
 [[artifact]]
 package = "kb"
 path = "include/kb.h"
-sha256 = "35f387d992852b5dacaa1325314454a0e38cda862b7a6e26e25ee3124b13a313"
-size = 39124
+sha256 = "f3f227691f4ba09aafa8ac63830cc533887a73d44c1cc2fba90d911d9a5cf3e1"
+size = 128362
 
 [[artifact]]
 package = "kb"
 path = "linker/kb_boot.ld"
 sha256 = "084a5bb3be30542ee61880bc8c457ecd2f2d2710b537986c650808bb689cd891"
 size = 4077
+
+[[artifact]]
+package = "kb"
+path = "linker/kb_boot_aarch64.ld"
+sha256 = "50a874732eda67cf6fc948d7f69bf6b46fc18401f8d2da7860834f4c710e8bbb"
+size = 4893
+
+[[artifact]]
+package = "kb"
+path = "linker/kb_boot_riscv64.ld"
+sha256 = "a1820765bbeb68885f50588f6e5f86eed85031e9c003fdf3e2411fc5634b97d2"
+size = 4239
 
 [[artifact]]
 package = "ktypes"
@@ -120,8 +132,8 @@ size = 208523
 [[artifact]]
 package = "ks"
 path = "include/ks.h"
-sha256 = "f57154f25642025126a606551afbfd1f5f1dcd7e258d0f06cfc04703a1b70639"
-size = 283967
+sha256 = "7a102d2eb9bdd955a6ab272427e08e6479f14f70b64faa549208709d021f302f"
+size = 293061
 
 [[dependency]]
 package = "kb"

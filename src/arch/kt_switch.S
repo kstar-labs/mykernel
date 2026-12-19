@@ -7,9 +7,9 @@
 .code64
 .extern kt_task_bootstrap
 
-.globl kt_port_context_switch
-.type kt_port_context_switch, @function
-kt_port_context_switch:
+.globl mykernel_context_switch
+.type mykernel_context_switch, @function
+mykernel_context_switch:
     /* rdi = prev, rsi = next; prev->sp is at offset 0. */
     pushq %rbp
     pushq %rbx
@@ -28,7 +28,7 @@ kt_port_context_switch:
     popq %rbx
     popq %rbp
     ret
-.size kt_port_context_switch, . - kt_port_context_switch
+.size mykernel_context_switch, . - mykernel_context_switch
 
 .globl kt_task_entry_trampoline
 .type kt_task_entry_trampoline, @function

@@ -68,6 +68,7 @@ isr_common:
     andq $-16, %rsp
     movq %rbp, %rdi
     call trap_dispatch
+    movq %rbp, %rdi
     call trap_return_check
     movq %rbp, %rsp
 

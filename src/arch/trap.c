@@ -44,6 +44,7 @@ static struct idtr g_idtr;
 static volatile uint32_t g_irq_depth[KB_CONFIG_CPU_COUNT];
 
 extern const uintptr_t isr_stub_table[256];
+extern void signal_deliver_from_trap(void *frame_ptr);
 
 static void idt_set_gate(uint32_t vector, uintptr_t handler)
 {
@@ -142,8 +143,10 @@ void trap_dispatch(struct trap_frame *frame)
     g_irq_depth[cpu]--;
 }
 
-void trap_return_check(void)
+void trap_return_check(struct trap_frame *frame)
 {
+    if (frame != NULL && (frame->cs & 3U) == 3U)
+        signal_deliver_from_trap(frame);
     if (!kt_preemptible())
         return;
     if (!kt_sched_need_resched())
