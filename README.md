@@ -135,7 +135,7 @@ ks: user exit status=0x0000000000000000
 - `fork`/`wait` 使用真实 `kt` 任务和 `kt_task_handle` 回收，不再使用同步子进程。
 - 通过 `ks` 的 `exec_current` 宿主操作支持 `execve`，可从 shell 执行
   `/bin` 下的所有 BusyBox applet。
-- 交互式命令：`ls`、`cat`、`grep`、`sed`、`awk`、`seq`、`wc`、`whoami`、`exit` 等。
+- 交互式命令：`ls`、`cat`、`grep`、`sed`、`awk`、`seq`、`wc`、`whoami`、`vi`、`exit` 等。
 
 ## 目录结构
 
@@ -157,6 +157,7 @@ third_party/busybox/        BusyBox 源码与构建配置
 - `execve` 目前从 ramfs 加载嵌入的 BusyBox/usertest 镜像（`/proc/self/exe` 和
   `/bin/*` 路径），还不支持任意 ELF。
 - rootfs 是只读虚拟 ramfs；文件创建和写入尚未实现，`chdir`/`getcwd` 已有最小实现。
+  `vi` 可以交互查看/编辑内存缓冲区，但 `:w`/`:wq` 会因只读 rootfs 返回 EROFS。
 - `/proc` 尚未实现，`ps`、`free` 等依赖 `/proc` 的 applet 会报告缺失；
   `ifconfig`、`ip`、`ping`、`nc`、`route`、`wget` 等网络 applet 需要后续 host net。
 - 当前嵌入的 BusyBox 配置包含 83 个 applet；`df`、`ln` 等未编入，需要重新构建

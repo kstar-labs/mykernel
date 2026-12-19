@@ -1438,8 +1438,14 @@ static uint16_t ramfs_poll_revents(const struct ramfs_ofd *entry,
         if ((events & KS_POLLOUT) != 0U)
             revents |= KS_POLLOUT;
     } else if (entry->node->type == RAMFS_CHAR) {
-        if ((events & KS_POLLIN) != 0U)
+        if (entry->node->ino == 9U) {
+            /* /dev/console is readable only when COM1 has a byte ready. */
+            if ((events & KS_POLLIN) != 0U &&
+                mykernel_serial_has_data())
+                revents |= KS_POLLIN;
+        } else if ((events & KS_POLLIN) != 0U) {
             revents |= KS_POLLIN;
+        }
         if ((events & KS_POLLOUT) != 0U)
             revents |= KS_POLLOUT;
     }
