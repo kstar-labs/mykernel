@@ -8,7 +8,7 @@ registry = "https://cxc.net.cn/kpm"
 
 [[package]]
 name = "kb"
-source = "git:https://cxc.net.cn/kpm/git/kb.git"
+source = "path:/home/ajax/Desktop/Project/Kernel/kboot-lab"
 
 [[package]]
 name = "ktypes"

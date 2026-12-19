@@ -14,18 +14,18 @@ config_hash = "9e4f1ff5f73fd8febf91ff607fcfd457ce5a6db530648adf1396b64fae8e3885"
 
 [[package]]
 name = "kb"
-version = "0.2.0"
+version = "0.3.0"
 license = "MIT"
 contract = "kb-1"
 repository = "https://github.com/pengzechen/kboot-lab"
-source = "git:https://cxc.net.cn/kpm/git/kb.git"
-source_commit = "3d59759d2d6752fba6c254650294c18eeae61c9e"
+source = "path:/home/ajax/Desktop/Project/Kernel/kboot-lab"
+source_commit = "197ad1ab7a08c92d8a2a85057261216ccb2e1d53"
 source_dirty = false
 generator = ["make", "single-header"]
-generator_version = "0.2.0"
+generator_version = "0.3.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "8cde863ccb518e4e641c596a401b89d2917fbfa8767b2ccb8ee191580401277a"
+manifest_hash = "2fc045ce3ae4b33dc8f570c4033c8bcfa76c8ec4bbaf08fed6b75f27dbf9fa62"
 
 [[package]]
 name = "ktypes"
@@ -90,14 +90,20 @@ manifest_hash = "076924c1c93120d1cae6188b63a6022942828ea86e5fa5685465cfd9a5fb759
 [[artifact]]
 package = "kb"
 path = "include/kb.h"
-sha256 = "35f387d992852b5dacaa1325314454a0e38cda862b7a6e26e25ee3124b13a313"
-size = 39124
+sha256 = "c2f32ffda49b701b6603505075e41e78f90a3fe0ca8408e2aceb37d22f010223"
+size = 95610
 
 [[artifact]]
 package = "kb"
 path = "linker/kb_boot.ld"
 sha256 = "084a5bb3be30542ee61880bc8c457ecd2f2d2710b537986c650808bb689cd891"
 size = 4077
+
+[[artifact]]
+package = "kb"
+path = "linker/kb_boot_aarch64.ld"
+sha256 = "50a874732eda67cf6fc948d7f69bf6b46fc18401f8d2da7860834f4c710e8bbb"
+size = 4893
 
 [[artifact]]
 package = "ktypes"
