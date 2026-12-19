@@ -16,12 +16,12 @@ source = "git:https://cxc.net.cn/kpm/git/ktypes.git"
 
 [[package]]
 name = "km"
-source = "git:https://cxc.net.cn/kpm/git/km.git"
+source = "git:https://github.com/pengzechen/mem-lab#2dd997217dec34d129e68017cfb3ba7bf927045c"
 
 [[package]]
 name = "kt"
-source = "git:https://cxc.net.cn/kpm/git/kt.git"
+source = "git:https://github.com/pengzechen/task-lab#bfbec57fa452e6f4c370994839851cf4755b668b"
 
 [[package]]
 name = "ks"
-source = "git:https://github.com/pengzechen/ks-lab#432624245b57f83e7bb18a49e419ba45c2c97537"
+source = "git:https://github.com/pengzechen/ks-lab#d00efd3a4987a0ca5e889760a4b43f7e32690d4c"
