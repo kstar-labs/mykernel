@@ -30,7 +30,7 @@ boot
 需要：
 
 - Linux x86_64 主机
-- `kpm` 构建工具：https://github.com/pengzechen/kpm
+- `kpm` 构建工具：https://github.com/kstar-labs/kpm
 - QEMU（目标默认运行 `qemu-system-x86_64`）
 
 仓库已经包含构建所需的 `.kpm/vendor/` 生成头；不需要先执行 `kpm sync`。
@@ -185,9 +185,9 @@ third_party/busybox/        BusyBox 源码与构建配置
 
 ## 相关仓库
 
-- [kpm](https://github.com/pengzechen/kpm)
-- [kboot-lab](https://github.com/pengzechen/kboot-lab)
-- [ktypes](https://github.com/pengzechen/ktypes)
-- [mem-lab](https://github.com/pengzechen/mem-lab)
-- [task-lab](https://github.com/pengzechen/task-lab)
-- [ks-lab](https://github.com/pengzechen/ks-lab)
+- [kpm](https://github.com/kstar-labs/kpm)
+- [kb](https://github.com/kstar-labs/kb)
+- [ktypes](https://github.com/kstar-labs/ktypes)
+- [km](https://github.com/kstar-labs/km)
+- [kt](https://github.com/kstar-labs/kt)
+- [ks](https://github.com/kstar-labs/ks)

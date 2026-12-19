@@ -17,75 +17,75 @@ name = "kb"
 version = "0.4.0"
 license = "MIT"
 contract = "kb-1"
-repository = "https://github.com/pengzechen/kboot-lab"
-source = "path:/home/ajax/Desktop/Project/Kernel/kboot-lab"
-source_commit = "0c8b63e319f63a1124c17d210be3c704d59f64b4"
+repository = "https://github.com/kstar-labs/kb"
+source = "git:https://github.com/kstar-labs/kb#dcc3a4360ca9eaeb4f7abf66b32f7aa4ec84b0e7"
+source_commit = "dcc3a4360ca9eaeb4f7abf66b32f7aa4ec84b0e7"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.4.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "da52de301355fd80a964ef1b11ffe537cef7ab7b7ac30e89f334cffc25dee7f1"
+manifest_hash = "e406b093dabdfe9f704939ff33e691e1e3406e57f2e937046f3d1954751c976b"
 
 [[package]]
 name = "ktypes"
 version = "0.1.0"
 license = "MIT"
 contract = "ktypes-1"
-repository = "https://github.com/pengzechen/ktypes"
-source = "git:https://cxc.net.cn/kpm/git/ktypes.git"
-source_commit = "52fcd956d035930012ce6acbf7bc457dd2b850fb"
+repository = "https://github.com/kstar-labs/ktypes"
+source = "git:https://github.com/kstar-labs/ktypes#3df5d22c07de7b039c1e475f8318800bc99bf73c"
+source_commit = "3df5d22c07de7b039c1e475f8318800bc99bf73c"
 source_dirty = false
 generator = []
 generator_version = ""
 include = ["include"]
 build_cflags = []
-manifest_hash = "1bfaba8ce302bc3840dc9ddd7ac460acfcb2c46aa5e001bde7992b4a81b4d474"
+manifest_hash = "4ddf6172694e1e854e2e016fdb4d5b7ded339d2726f09c411629f122627b3b47"
 
 [[package]]
 name = "km"
 version = "0.3.0"
 license = "MIT"
 contract = "km-host-1"
-repository = "https://github.com/pengzechen/mem-lab"
-source = "git:https://github.com/pengzechen/mem-lab#2dd997217dec34d129e68017cfb3ba7bf927045c"
-source_commit = "2dd997217dec34d129e68017cfb3ba7bf927045c"
+repository = "https://github.com/kstar-labs/km"
+source = "git:https://github.com/kstar-labs/km#9ced627bf1b252bd2005647fa2b923f65b60775a"
+source_commit = "9ced627bf1b252bd2005647fa2b923f65b60775a"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.3.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "0ea1511ecaafa62f241006af0e79028f2f68be9cc310f629736d5b3078a6c915"
+manifest_hash = "0e5744144aa584906b38759d9f2386a2bd30f4d00ed96de931c722f21f02a234"
 
 [[package]]
 name = "kt"
 version = "0.1.0"
 license = "MIT"
 contract = "kt-host-1"
-repository = "https://github.com/pengzechen/task-lab"
-source = "git:https://github.com/pengzechen/task-lab#bfbec57fa452e6f4c370994839851cf4755b668b"
-source_commit = "bfbec57fa452e6f4c370994839851cf4755b668b"
+repository = "https://github.com/kstar-labs/kt"
+source = "git:https://github.com/kstar-labs/kt#190ab884cc64bed59c8cf343ff5c54343cf8cdfc"
+source_commit = "190ab884cc64bed59c8cf343ff5c54343cf8cdfc"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.1.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "1f3f1ba190d6f9503531150294b26ab01530b2fb57432a21bb143dbd513ab8ef"
+manifest_hash = "3a82805eff2b82943b6025a86b7a227ca565651af3ff2b34ae4ec5d8b7c2d9b6"
 
 [[package]]
 name = "ks"
 version = "0.3.0"
 license = "MIT"
 contract = "ks-host-1"
-repository = "https://github.com/pengzechen/ks-lab"
-source = "git:https://github.com/pengzechen/ks-lab#d00efd3a4987a0ca5e889760a4b43f7e32690d4c"
-source_commit = "d00efd3a4987a0ca5e889760a4b43f7e32690d4c"
+repository = "https://github.com/kstar-labs/ks"
+source = "git:https://github.com/kstar-labs/ks#d068c1ad09aff94ad5a2ca89281389688a9d8ce4"
+source_commit = "d068c1ad09aff94ad5a2ca89281389688a9d8ce4"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.3.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "ff4727220afdc8b28d70143176e5fc820dca5ce05e37d2b2dfa60168829f151c"
+manifest_hash = "2501be016ff21b32d2f88ee2ccf640d05fb26ffe3ada12fc2592ec2dcdeb4b35"
 
 [[artifact]]
 package = "kb"

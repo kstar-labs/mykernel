@@ -13,8 +13,8 @@
 `kb`, `ktypes`, `km`, `kt` and `ks` projects.  See their upstream repositories
 for source and license details:
 
-- https://github.com/pengzechen/kboot-lab
-- https://github.com/pengzechen/ktypes
-- https://github.com/pengzechen/mem-lab
-- https://github.com/pengzechen/task-lab
-- https://github.com/pengzechen/ks-lab
+- https://github.com/kstar-labs/kb
+- https://github.com/kstar-labs/ktypes
+- https://github.com/kstar-labs/km
+- https://github.com/kstar-labs/kt
+- https://github.com/kstar-labs/ks
