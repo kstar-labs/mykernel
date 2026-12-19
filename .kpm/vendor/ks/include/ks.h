@@ -157,11 +157,10 @@ static inline bool arch_trap_frame_from_user(const void *frame_ptr)
 /*
    ks feature gates.
 
-   这些宏控制 syscall 库的子系统入口；原始 syscall 代码保留在
-   #if KS_ENABLE_* 块里，后续打开时不需要从零重加代码。
-
-   0: 子系统在 syscall 入口返回 ENOSYS / 走 host port；
-   1: 编译原始入口和实现。
+   This library is host-only: the native kernel implementations have been
+   removed. These macros control which Linux ABI subsystem frontends are
+   compiled; all actual process/memory/file/network objects are provided by
+   the host through ks_host_*_ops.
 */
 #ifndef KERNEL_LINUX_KS_CONFIG_H
 #define KERNEL_LINUX_KS_CONFIG_H
@@ -174,40 +173,14 @@ static inline bool arch_trap_frame_from_user(const void *frame_ptr)
 #define KS_ENABLE_AVATAR_ABI 0
 #endif
 
-#ifndef KS_ENABLE_NATIVE_TASK
-/*
-   1: 编译 avatar-next kernel/linux/core（task_t/信号/futex/进程生命周期）。
-   0: 排除整个 core 目录，使用 ks_host_core.c 的最小 host-backed 实现。
- */
-#define KS_ENABLE_NATIVE_TASK 0
-#endif
-
 #ifndef KS_ENABLE_FS
-/* 文件 / fd / poll / epoll 等 Linux 文件描述符入口。当前实现由宿主
-   file/fd ops 提供；NATIVE_FS=1 时改走原始 avatar-next fs/io 代码。 */
+/* 文件 / fd / poll / epoll 等 Linux 文件描述符入口，由宿主 file/fd ops 提供。 */
 #define KS_ENABLE_FS 1
 #endif
 
-#ifndef KS_ENABLE_NATIVE_FS
-/* 原始 kernel/linux/fs + io 实现（依赖 native task、native mm 和 VFS/ext4
-   头）。Stage 7 的 host-backed FS 默认使用宿主 file/fd ops；原始实现保留。 */
-#define KS_ENABLE_NATIVE_FS 0
-#endif
-
-#ifndef KS_ENABLE_MM
-/* 原生 mm 实现（mm/brk.c、mm/mmap.c）；0 时内存 syscall 走 host memory ops。 */
-#define KS_ENABLE_MM 0
-#endif
-
 #ifndef KS_ENABLE_NET
-/* socket / ksocket / lwIP 入口。0 时 socket 系列 syscall 不编译。 */
+/* socket 系列入口；由宿主 network ops 提供。 */
 #define KS_ENABLE_NET 0
-#endif
-
-#ifndef KS_ENABLE_NATIVE_NET
-/* 原始 kernel/linux/net（ksocket/VFS socket 文件）实现。
-   0 且 NET=1 时走 ks_host_net.c 的宿主 network ops。 */
-#define KS_ENABLE_NATIVE_NET 0
 #endif
 
 #ifndef KS_MAX_CPUS
@@ -216,64 +189,27 @@ static inline bool arch_trap_frame_from_user(const void *frame_ptr)
 #endif
 
 #ifndef KS_ENABLE_PROC_CREATE
-/* clone / fork / vfork。native 模式走 kernel/linux/core；host 模式走宿主
-   task ops 的 clone_current（当前仅 fork 语义，不含 CLONE_VM 线程）。 */
+/* clone / fork / vfork，走宿主 task ops 的 clone_current。 */
 #define KS_ENABLE_PROC_CREATE 0
 #endif
 
 #ifndef KS_ENABLE_EXEC
-/* execve / execveat。native 走 kernel/linux/exec；host 模式走宿主
-   task ops 的 exec_current（当前 host 入口只接 execve）。 */
+/* execve / execveat，走宿主 task ops 的 exec_current。 */
 #define KS_ENABLE_EXEC 0
 #endif
 
-/* 当前阶段显式的阶段依赖：开启子系统时必须同时开启它依赖的基础设施。 */
-#if KS_ENABLE_MM && !KS_ENABLE_NATIVE_TASK
-#error "KS_ENABLE_MM requires KS_ENABLE_NATIVE_TASK"
-#endif
-#if KS_ENABLE_NATIVE_FS && !KS_ENABLE_FS
-#error "KS_ENABLE_NATIVE_FS requires KS_ENABLE_FS"
-#endif
-#if KS_ENABLE_NATIVE_FS && !KS_ENABLE_NATIVE_TASK
-#error "KS_ENABLE_NATIVE_FS requires KS_ENABLE_NATIVE_TASK"
-#endif
-#if KS_ENABLE_NATIVE_FS && !KS_ENABLE_MM
-#error "KS_ENABLE_NATIVE_FS requires KS_ENABLE_MM"
-#endif
-#if KS_ENABLE_MM && KS_ENABLE_FS && !KS_ENABLE_NATIVE_FS
-#error "native MM with FS enabled requires KS_ENABLE_NATIVE_FS"
-#endif
+/* 需要文件描述符入口的子系统依赖 FS。 */
 #if KS_ENABLE_NET && !KS_ENABLE_FS
 #error "KS_ENABLE_NET requires KS_ENABLE_FS"
-#endif
-#if KS_ENABLE_NATIVE_NET && !KS_ENABLE_NET
-#error "KS_ENABLE_NATIVE_NET requires KS_ENABLE_NET"
-#endif
-#if KS_ENABLE_NATIVE_NET && !KS_ENABLE_NATIVE_TASK
-#error "KS_ENABLE_NATIVE_NET requires KS_ENABLE_NATIVE_TASK"
 #endif
 #if KS_ENABLE_PROC_CREATE && !KS_ENABLE_FS
 #error "KS_ENABLE_PROC_CREATE requires KS_ENABLE_FS"
 #endif
-#if KS_ENABLE_PROC_CREATE && KS_ENABLE_NATIVE_TASK && \
-    !KS_ENABLE_MM
-#error "native PROC_CREATE requires KS_ENABLE_MM"
-#endif
 #if KS_ENABLE_EXEC && !KS_ENABLE_FS
 #error "KS_ENABLE_EXEC requires KS_ENABLE_FS"
 #endif
-#if KS_ENABLE_EXEC && KS_ENABLE_NATIVE_TASK && \
-    !KS_ENABLE_MM
-#error "native EXEC requires KS_ENABLE_MM"
-#endif
 
 #endif /* KERNEL_LINUX_KS_CONFIG_H */
-
-
-#if KS_ENABLE_NATIVE_TASK || KS_ENABLE_NATIVE_FS || \
-    KS_ENABLE_NATIVE_NET || KS_ENABLE_MM
-#error "ks STB single header supports host-backed x86_64 mode only"
-#endif
 
 
 /* ============================================================================
@@ -1785,11 +1721,9 @@ void tgkill_handler(uint64_t regs[6]);
 void exit_handler(uint64_t regs[6]) __attribute__((noreturn));
 void exit_group_handler(uint64_t regs[6]) __attribute__((noreturn));
 void clone_handler(uint64_t regs[6], task_t *parent, trap_frame_t *frame);
-#if !KS_ENABLE_NATIVE_TASK
 void host_clone_handler(uint64_t regs[6], trap_frame_t *frame);
 void host_execve_handler(uint64_t regs[6], trap_frame_t *frame);
 void host_execveat_handler(uint64_t regs[6], trap_frame_t *frame);
-#endif
 void execve_handler(uint64_t regs[6], trap_frame_t *frame);
 void execveat_handler(uint64_t regs[6], trap_frame_t *frame);
 void wait_handler(uint64_t regs[6], task_t *me);
@@ -1910,7 +1844,7 @@ void shutdown_handler(uint64_t regs[6], task_t *current);
 #define AVATAR_SYS_COMPLETION_COMPLETE 0x7FFF1001ULL
 #define AVATAR_SYS_COMPLETION_RESET    0x7FFF1002ULL
 
-#endif /* KERNEL_SYSCALL_INTERNAL_H */
+#endif
 
 
 #ifdef KS_IMPLEMENTATION
@@ -2385,132 +2319,27 @@ uint32_t syscall_trace_count(void);
 
 
 /*
- * Stage 7: KS_ENABLE_FS selects the file syscall frontend. The
- * original avatar-next fs/io implementation remains behind
- * KS_ENABLE_NATIVE_FS; the default host-backed frontend calls the
- * file/fd host port in ks_host.h.
+ * KS_ENABLE_FS selects the host-backed file syscall frontend. File/fd/poll/
+ * epoll ABI calls go through the file/fd host port in ks_host.h.
  */
 #if KS_ENABLE_FS
 #endif
 
-#if KS_ENABLE_NET && !KS_ENABLE_NATIVE_NET
+#if KS_ENABLE_NET
 #endif
 
 
 /* ext4 镜像 write_time 作为墙上时钟基准，见 sys_gettimeofday()。 */
 static uint64_t g_wall_time_base_s;
-#if KS_ENABLE_NATIVE_TASK
-#endif
-#if KS_ENABLE_NATIVE_TASK
-#else
-#endif
-#if KS_ENABLE_MM
-#endif
-#if KS_ENABLE_MM
-#endif
-#if KS_ENABLE_NATIVE_TASK
-#else
-#endif
-#if KS_ENABLE_NATIVE_FS
-#endif
 #if ARCH_RISCV64
 #endif
 
-#if KS_ENABLE_NATIVE_FS
-#endif
 
-#if KS_ENABLE_NATIVE_TASK
-#ifdef TASK_INFRA_TEST
-
-/*
-   TASK_TEST=1 的 completion 测试池。
-
-   用户任务通过伪 syscall 直接阻塞在 completion_t 上：
-     WAIT(id)     → completion_wait()
-     COMPLETE(id) → completion_complete_all()
-     RESET(id)    → completion_reset()
-
-   只在测试变体里编译；正常内核没有这三个入口。等待不可被信号打断
-   (completion_wait 本身没有 TASK_INTERRUPTIBLE 语义), 测试程序自己
-   控制超时。
-*/
-#define TASK_TEST_COMPLETIONS 8
-static completion_t g_test_completion[TASK_TEST_COMPLETIONS];
-static spinlock_t g_test_completion_lock = SPINLOCK_INIT;
-static bool g_test_completion_ready;
-
-static completion_t *test_completion_get(uint64_t id)
-{
-    uint64_t flags;
-
-    if (id >= TASK_TEST_COMPLETIONS)
-        return NULL;
-
-    spin_lock_irqsave(&g_test_completion_lock, &flags);
-    if (!g_test_completion_ready) {
-        for (int i = 0; i < TASK_TEST_COMPLETIONS; i++)
-            completion_init(&g_test_completion[i]);
-        g_test_completion_ready = true;
-    }
-    spin_unlock_irqrestore(&g_test_completion_lock, flags);
-    return &g_test_completion[id];
-}
-#endif /* TASK_INFRA_TEST */
-#endif /* KS_ENABLE_NATIVE_TASK */
 
 /* ─────────────────────────────────────────────────────────────────
    Unblock parent waiting for a specific child (or any child)
    ─────────────────────────────────────────────────────────────────
 */
-#if KS_ENABLE_NATIVE_TASK
-/* g_task_pool / g_slot_occupied defined as non-static in task.c */
-extern task_t g_task_pool[TASK_MAX];
-extern bool g_slot_occupied[TASK_MAX];
-
-static void notify_parent_wait(task_t *child)
-{
-    KLOG_SYSCALL("[wait] child exit notify: child=%u parent=%u status=%d signal=%d\n", child->id, child->parent_id,
-                 child->exit_status, child->exit_signal);
-
-    /*
-       Linux 语义：子进程退出时无条件给父进程投递 SIGCHLD（线程组内的
-       线程退出除外，它们的 tgid != id 且 exit_signal 为 0）。以前这里
-       只唤醒“正阻塞在 wait4 里”的父进程，不投递信号 —— 于是像 dropbear
-       这种装了 SIGCHLD handler、但平时阻塞在 select 里的程序永远不会去
-       waitpid()，每来一个 TCP 连接就留一个僵尸任务槽 + 一份 fd/ksock。
-       SSH 连接十几次后 TASK_MAX / KSOCK_MAX 耗尽，新的 SSH 就再也
-       进不去（症状是 TCP 能连上、永远等不到 banner）。
-    */
-    if (!child->is_user_process || child->tgid != child->id)
-        return;
-
-    for (uint32_t i = 0; i < TASK_MAX; i++) {
-        if (!g_slot_occupied[i])
-            continue;
-        task_t *t = &g_task_pool[i];
-        if (t->id != child->parent_id)
-            continue;
-
-        task_send_signal(t, SIGCHLD);
-
-        if (t->is_waiting && (t->wait_pid == (uint32_t)-1 || t->wait_pid == child->id)) {
-            KLOG_SYSCALL("[wait] wake parent: parent=%u wait_pid=%u child=%u state=%d\n", t->id, t->wait_pid, child->id,
-                         t->state);
-            t->is_waiting = false;
-            task_unblock(t);
-        }
-        return;
-    }
-    KLOG_SYSCALL("[wait] parent missing: child=%u parent=%u\n", child->id, child->parent_id);
-}
-
-/* task_exit() 的强定义：Linux wait4/zombie 的父进程唤醒。
-   task.c 里有一个 weak 空实现，链接到这个强符号后由本函数接管。 */
-void task_exit_notify(task_t *child)
-{
-    notify_parent_wait(child);
-}
-#endif /* KS_ENABLE_NATIVE_TASK */
 
 /* syscall entry counter(brk.c 等的调试日志会引用) */
 volatile uint32_t g_syscall_entry_count = 0;
@@ -3169,7 +2998,7 @@ static void x86_translate_syscall(uint64_t *nr, uint64_t regs[9])
         break;
     }
 }
-#endif /* ARCH_X86_64 */
+#endif
 
 /* ─────────────────────────────────────────────────────────────────
    reboot(2)
@@ -3261,7 +3090,7 @@ static void host_console_write_handler(uint64_t regs[6])
     }
     regs[0] = done;
 }
-#endif /* !KS_ENABLE_FS */
+#endif
 
 /* ─────────────────────────────────────────────────────────────────
    Main syscall dispatcher
@@ -3271,7 +3100,7 @@ void ks_handler(trap_frame_t *frame)
 {
     g_syscall_entry_count++;
     uint64_t syscall_num = ks_abi_nr(frame);
-#if ARCH_X86_64 && !KS_ENABLE_NATIVE_TASK
+#if ARCH_X86_64
     {
         struct ks_host_signal_state *sigstate = ks_signal_state();
 
@@ -3315,11 +3144,6 @@ void ks_handler(trap_frame_t *frame)
     }
 #endif
 
-#if KS_ENABLE_NATIVE_TASK
-    task_t *current = task_current();
-    bool trace_sc = (current != NULL && current->is_user_process);
-    uint32_t trace_tid = current ? current->id : 0U;
-#else
     /*
        Host-backed mode: kernel/linux/core is not compiled. The switch keeps
        handler signatures with task_t for source compatibility, but the minimal
@@ -3329,7 +3153,6 @@ void ks_handler(trap_frame_t *frame)
     bool trace_sc = ks_current_is_user_process();
     uint32_t trace_tid = ks_current_tid();
     uint64_t syscall_start_ns = kernel_get_ns();
-#endif
 
     /*
        常开记录：每条 syscall 往本 CPU 的环形缓冲写一条(入口填参数, 出口回填
@@ -3339,33 +3162,18 @@ void ks_handler(trap_frame_t *frame)
     syscall_trace_enter((uint16_t)trace_tid, (uint32_t)syscall_num, regs[0], regs[1], regs[2]);
 
     if (trace_sc) {
-#if KS_ENABLE_MM
-        KLOG_SYSCALL(
-            "[strace] pid=%u %s(%llu) a0=0x%llx a1=0x%llx a2=0x%llx a3=0x%llx a4=0x%llx a5=0x%llx heap=0x%llx mmap_next=0x%llx\n",
-            trace_tid, syscall_trace_name(syscall_num), syscall_num, regs[0], regs[1], regs[2], regs[3], regs[4],
-            regs[5], current->mm->heap_end, current->mm->mmap_next);
-#else
         /* Stage 3: host memory mode has no in-library mm heap fields. */
         KLOG_SYSCALL(
             "[strace] pid=%u %s(%llu) a0=0x%llx a1=0x%llx a2=0x%llx a3=0x%llx a4=0x%llx a5=0x%llx\n",
             trace_tid, syscall_trace_name(syscall_num), syscall_num, regs[0], regs[1], regs[2], regs[3], regs[4],
             regs[5]);
-#endif
     }
 
     /*
      * 每次 syscall 入口 poll UART：弥补关中断期间 timer 无法触发的窗口。
      * 这是原生 tty 的职责；host-backed FS 不编译 tty。
      */
-#if KS_ENABLE_NATIVE_FS
-    signal_check_uart();
-#endif
 
-#if KS_ENABLE_NATIVE_TASK
-    /* 开始 syscall stime 计时 */
-    if (current && current->is_user_process)
-        current->sc_entry_ns = kernel_get_ns();
-#endif
 
     /* Dropbear 调试：pid>=7 所有 syscall 都打 */
     /* if (current && current->id >= 7) */
@@ -3393,7 +3201,7 @@ void ks_handler(trap_frame_t *frame)
         regs[0] = sys_execve(pathname, argv, envp, frame);
         break;
     }
-#endif /* KS_ENABLE_EXEC */
+#endif
     case SYS_BRK: {
         void *addr = (void *)regs[0];
         regs[0] = (uint64_t)sys_brk(addr);
@@ -3424,7 +3232,7 @@ void ks_handler(trap_frame_t *frame)
         regs[0] = sys_gettimeofday((struct timeval *)regs[0], (void *)regs[1]);
         break;
     }
-#endif /* KS_ENABLE_AVATAR_ABI */
+#endif
 
     /* ── Linux AArch64 标准系统调用 ─────────────────────────────── */
 
@@ -3442,27 +3250,12 @@ void ks_handler(trap_frame_t *frame)
         break;
 
 #if KS_ENABLE_PROC_CREATE
-#if KS_ENABLE_NATIVE_TASK
-    case LINUX_SYS_CLONE:
-        clone_handler(regs, task_current(), frame);
-        break;
-#else
     case LINUX_SYS_CLONE:
         host_clone_handler(regs, frame);
         break;
 #endif
-#endif /* KS_ENABLE_PROC_CREATE */
 
 #if KS_ENABLE_EXEC
-#if KS_ENABLE_NATIVE_TASK
-    case LINUX_SYS_EXECVE:
-        execve_handler(regs, frame);
-        break;
-
-    case LINUX_SYS_EXECVEAT:
-        execveat_handler(regs, frame);
-        break;
-#else
     case LINUX_SYS_EXECVE:
         host_execve_handler(regs, frame);
         break;
@@ -3471,7 +3264,6 @@ void ks_handler(trap_frame_t *frame)
         host_execveat_handler(regs, frame);
         break;
 #endif
-#endif /* KS_ENABLE_EXEC */
 
     case LINUX_SYS_WAIT4:
         wait_handler(regs, current);
@@ -3618,33 +3410,7 @@ void ks_handler(trap_frame_t *frame)
         break;
 
     case LINUX_SYS_MKDIRAT: {
-#if KS_ENABLE_NATIVE_FS
-        /* mkdirat(dirfd, pathname, mode) */
-        int dirfd = (int)(int32_t)regs[0];
-        const char *upath = (const char *)regs[1];
-        if (!upath) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            break;
-        }
-
-        /* resolve_path_at() 内部会用 copy_string_from_user 逐页拷贝用户路径 */
-        char abs[512];
-        int rpa = resolve_path_at(current, dirfd, upath, abs, (int)sizeof(abs));
-        if (rpa < 0) {
-            regs[0] = (uint64_t)(int64_t)rpa;
-            break;
-        }
-
-        /*
-           走 VFS 分发：/boot 下的路径属于 FAT，不能再直接调 ext4_dir_mk。
-           mode 按 umask 去掉权限位(Linux 语义)。
-        */
-        int mode = (int)regs[2] & 07777 & ~(int)current->umask;
-        int rc = vfs_mkdir(abs, mode);
-        regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
-#else
         hostfs_mkdirat_handler(regs, current);
-#endif
         break;
     }
 
@@ -3690,52 +3456,12 @@ void ks_handler(trap_frame_t *frame)
 
     case LINUX_SYS_FSYNC:
     case LINUX_SYS_FDATASYNC: {
-#if KS_ENABLE_NATIVE_FS
-        int fd = (int)regs[0];
-        fd_obj_t *obj = (fd >= 0 && fd < (int)TASK_MAX_FD) ? task_get_fd(current, fd) : NULL;
-        int rc;
-        if (!obj)
-            rc = -EBADF;
-        else if (fd_obj_file(obj))
-            rc = vfs_sync(fd_obj_file(obj));
-        else
-            rc = 0; /* ION/dma-buf 等非 VFS fd：维持原来的“成功”语义 */
-        regs[0] = rc < 0 ? (uint64_t)(int64_t)rc : 0;
-#else
         hostfs_fsync_handler(regs, syscall_num);
-#endif
         break;
     }
 
     case LINUX_SYS_FTRUNCATE: {
-#if KS_ENABLE_NATIVE_FS
-        int fd = (int)regs[0];
-        int64_t length = (int64_t)regs[1];
-        if (fd < 3 || fd >= (int)TASK_MAX_FD) {
-            regs[0] = (uint64_t)(int64_t)-EBADF;
-            break;
-        }
-        fd_obj_t *obj = task_get_fd(current, fd);
-        vfs_file_t *f = obj ? fd_obj_file(obj) : NULL;
-        if (!f) {
-            regs[0] = (uint64_t)(int64_t)-EBADF;
-            break;
-        }
-        /*
-           Linux ftruncate 的错误语义：
-             - 负长度 / 非普通文件（目录、socket、pipe...）→ EINVAL
-             - 普通文件但 fd 是 O_RDONLY → EINVAL
-             - fd 无效 → EBADF（上面已处理）
-        */
-        if (length < 0 || !vfs_file_is_regular(f) || (f->flags & 3) == 0) {
-            regs[0] = (uint64_t)(int64_t)-EINVAL;
-            break;
-        }
-        int rc = vfs_truncate(f, (uint64_t)length);
-        regs[0] = (rc == 0) ? 0 : (uint64_t)(int64_t)rc;
-#else
         hostfs_ftruncate_handler(regs, current);
-#endif
         break;
     }
 
@@ -3783,7 +3509,7 @@ void ks_handler(trap_frame_t *frame)
     case LINUX_SYS_EVENTFD2:
         eventfd2_handler(regs, current);
         break;
-#endif /* KS_ENABLE_FS */
+#endif
 
     /* --- 信号系统(实现位于 kernel/linux/signal.c)--- */
     case LINUX_SYS_RT_SIGACTION:
@@ -3862,27 +3588,12 @@ void ks_handler(trap_frame_t *frame)
 
         memset(&si, 0, sizeof(si));
         si.uptime = (int64_t)(ks_uptime_ms() / 1000ULL);
-#if KS_ENABLE_MM
-        if (pmm_is_initialized()) {
-            si.totalram = pmm_get_total_pages(&g_pmm);
-            si.freeram = pmm_get_free_pages(&g_pmm);
-        }
-        si.mem_unit = PAGE_SIZE;
-#else
         /* Stage 3: memory information is a host memory port. */
         si.totalram = ks_total_pages();
         si.freeram = ks_free_pages();
         si.mem_unit = ks_page_size();
-#endif
 
-#if KS_ENABLE_NATIVE_TASK
-        for (uint32_t i = 0; i < TASK_MAX; i++) {
-            if (g_slot_occupied[i] && g_task_pool[i].state != TASK_DEAD && g_task_pool[i].state != TASK_ALLOCATING)
-                procs++;
-        }
-#else
         procs = (uint16_t)ks_process_count();
-#endif
         si.procs = procs;
 
         regs[0] = (copy_to_user_bytes(&si, (void *)regs[0], sizeof(si)) >= 0) ? 0 : (uint64_t)(int64_t)-EFAULT;
@@ -3932,39 +3643,6 @@ void ks_handler(trap_frame_t *frame)
         break;
     }
 
-#if KS_ENABLE_NATIVE_TASK
-#ifdef TASK_INFRA_TEST
-    case AVATAR_SYS_COMPLETION_WAIT: {
-        completion_t *c = test_completion_get(regs[0]);
-        if (!c) {
-            regs[0] = (uint64_t)(int64_t)-EINVAL;
-            break;
-        }
-        completion_wait(c);
-        regs[0] = 0;
-        break;
-    }
-    case AVATAR_SYS_COMPLETION_COMPLETE: {
-        completion_t *c = test_completion_get(regs[0]);
-        if (!c) {
-            regs[0] = (uint64_t)(int64_t)-EINVAL;
-            break;
-        }
-        completion_complete_all(c);
-        regs[0] = 0;
-        break;
-    }
-    case AVATAR_SYS_COMPLETION_RESET: {
-        completion_t *c = test_completion_get(regs[0]);
-        if (!c) {
-            regs[0] = (uint64_t)(int64_t)-EINVAL;
-            break;
-        }
-        regs[0] = (completion_reset(c) == 0) ? 0 : (uint64_t)(int64_t)-EBUSY;
-        break;
-    }
-#endif /* TASK_INFRA_TEST */
-#endif /* KS_ENABLE_NATIVE_TASK */
 
     case LINUX_SYS_NANOSLEEP:
         nanosleep_handler(regs);
@@ -3994,23 +3672,6 @@ void ks_handler(trap_frame_t *frame)
         /* 用户指针必须经 copy_to_user_bytes, 不能裸解引用 */
         uint64_t ru[18]; /* sizeof(struct rusage) == 144 */
         memset(ru, 0, sizeof(ru));
-#if KS_ENABLE_NATIVE_TASK
-        if (current && current->is_user_process && who != -1) {
-            /* 用与 /proc 统计一致的"墙钟 - 内核时间"算活着的 utime；
-               直接读 utime_ns 只有 task_exit 才会填。 */
-            uint64_t now = kernel_get_ns();
-            uint64_t stime = current->stime_ns;
-            if (current->sc_entry_ns != 0 && now > current->sc_entry_ns)
-                stime += now - current->sc_entry_ns;
-            uint64_t wall = (current->create_ns != 0 && now > current->create_ns) ? (now - current->create_ns) : 0;
-            uint64_t utime = (wall > stime) ? (wall - stime) : 0;
-
-            ru[0] = utime / 1000000000ULL;
-            ru[1] = (utime % 1000000000ULL) / 1000ULL;
-            ru[2] = stime / 1000000000ULL;
-            ru[3] = (stime % 1000000000ULL) / 1000ULL;
-        }
-#else
         if (who != -1 && !ks_task_cpu_times_available()) {
             regs[0] = (uint64_t)(int64_t)-ENOSYS;
             break;
@@ -4024,7 +3685,6 @@ void ks_handler(trap_frame_t *frame)
             ru[2] = stime / 1000000000ULL;
             ru[3] = (stime % 1000000000ULL) / 1000ULL;
         }
-#endif
         if (copy_to_user_bytes(ru, (void *)regs[1], sizeof(ru)) < 0) {
             regs[0] = (uint64_t)(int64_t)-EFAULT;
             break;
@@ -4062,11 +3722,7 @@ void ks_handler(trap_frame_t *frame)
         break;
 
     case LINUX_SYS_MADVISE:
-#if KS_ENABLE_MM
-        regs[0] = 0;
-#else
         regs[0] = (uint64_t)(int64_t)-ENOSYS;
-#endif
         break;
 
     case LINUX_SYS_MUNMAP:
@@ -4082,68 +3738,6 @@ void ks_handler(trap_frame_t *frame)
      * Original cases are kept below; enable KS_ENABLE_NET to restore.
      */
 #if KS_ENABLE_NET
-#if KS_ENABLE_NATIVE_NET
-    case LINUX_SYS_SOCKET:
-        socket_handler(regs, current);
-        break;
-
-    case LINUX_SYS_BIND:
-        bind_handler(regs, current);
-        break;
-
-    case LINUX_SYS_LISTEN:
-        listen_handler(regs, current);
-        break;
-
-    case LINUX_SYS_ACCEPT:
-    case LINUX_SYS_ACCEPT4:
-        accept_handler(regs, current);
-        break;
-
-    case LINUX_SYS_CONNECT:
-        connect_handler(regs, current);
-        break;
-
-    case LINUX_SYS_GETSOCKNAME:
-        getsockname_handler(regs, current);
-        break;
-
-    case LINUX_SYS_GETPEERNAME:
-        getpeername_handler(regs, current);
-        break;
-
-    case LINUX_SYS_SENDTO:
-        sendto_handler(regs, current);
-        break;
-
-    case LINUX_SYS_RECVFROM:
-        recvfrom_handler(regs, current);
-        break;
-
-    case LINUX_SYS_SETSOCKOPT:
-        setsockopt_handler(regs, current);
-        break;
-
-    case LINUX_SYS_GETSOCKOPT:
-        getsockopt_handler(regs, current);
-        break;
-
-    case LINUX_SYS_SHUTDOWN:
-        shutdown_handler(regs, current);
-        break;
-
-    case LINUX_SYS_SENDMSG:
-        sendmsg_handler(regs, current);
-        break;
-
-    case LINUX_SYS_RECVMSG:
-        recvmsg_handler(regs, current);
-        break;
-
-    case LINUX_SYS_SOCKETPAIR:
-        socketpair_handler(regs, current);
-        break;
-#else /* !KS_ENABLE_NATIVE_NET */
     case LINUX_SYS_SOCKET:
         hostnet_socket_handler(regs);
         break;
@@ -4207,8 +3801,7 @@ void ks_handler(trap_frame_t *frame)
     case LINUX_SYS_SOCKETPAIR:
         hostnet_socketpair_handler(regs);
         break;
-#endif /* KS_ENABLE_NATIVE_NET */
-#endif /* KS_ENABLE_NET */
+#endif
 
     case LINUX_SYS_GETRANDOM:
         getrandom_handler(regs);
@@ -4281,84 +3874,12 @@ void ks_handler(trap_frame_t *frame)
     case LINUX_SYS_FCHOWN:
         fchown_handler(regs, current);
         break;
-#endif /* KS_ENABLE_FS */
+#endif
 
     case 103:   /* riscv64/aarch64 __NR_setitimer */
     case 102: { /* riscv64/aarch64 __NR_getitimer */
-#if KS_ENABLE_NATIVE_TASK
-        /*
-           ITIMER_REAL(alarm/setitimer)。实现见 kernel/time/itimer.c。
-
-           以前这里是纯桩：把 old_value 清零, 返回 0, 从不真正装定时器。
-           后果不只是"少个功能"—— LTP 每个测例都用 alarm() 当看门狗来打断
-           阻塞 read, 桩吃掉它之后卡住的测例会永久挂死整个套件。
-
-           参数：
-             setitimer(which, new_value, old_value)  regs[1]=new regs[2]=old
-             getitimer(which, curr_value)            regs[1]=curr
-
-           struct itimerval 在 64 位下 32 字节：
-             [+0] it_interval.tv_sec   [+8]  it_interval.tv_usec
-             [+16] it_value.tv_sec     [+24] it_value.tv_usec
-        */
-        const uint64_t NS_PER_SEC = 1000000000ULL;
-        const uint64_t NS_PER_USEC = 1000ULL;
-
-        task_t *it_cur = task_current();
-        if (!it_cur) {
-            regs[0] = (uint64_t)(int64_t)-EINVAL;
-            break;
-        }
-
-        /* 只支持 ITIMER_REAL：本内核没有虚拟/统计 CPU 时间。明确报 EINVAL,
-           不假装成功 —— 装一个永远不会响的定时器比报错更难查。
-        */
-        if ((int64_t)regs[0] != 0 /* ITIMER_REAL */) {
-            regs[0] = (uint64_t)(int64_t)-EINVAL;
-            break;
-        }
-
-        bool is_set = (syscall_num == 103);
-        uint64_t *oldp = (uint64_t *)(uintptr_t)regs[is_set ? 2 : 1];
-
-        /* setitimer：先读用户传的新值并装载, 再回填旧值(Linux 语义：
-           old_value 拿到的正是本次替换掉的那一份)。
-        */
-        if (is_set && regs[1]) {
-            uint64_t nv[4];
-            if (copy_from_user_bytes((const void *)(uintptr_t)regs[1], nv, sizeof(nv)) < 0) {
-                regs[0] = (uint64_t)(int64_t)-EFAULT;
-                break;
-            }
-            uint64_t interval = nv[0] * NS_PER_SEC + nv[1] * NS_PER_USEC;
-            uint64_t value = nv[2] * NS_PER_SEC + nv[3] * NS_PER_USEC;
-            itimer_set(it_cur, value, interval);
-        } else if (is_set) {
-            /* new_value == NULL：取消定时器(Linux 同样语义) */
-            itimer_set(it_cur, 0, 0);
-        }
-
-        if (oldp) {
-            uint64_t remain = 0, interval = 0;
-            itimer_get(it_cur, &remain, &interval);
-            uint64_t ov[4];
-            ov[0] = interval / NS_PER_SEC;
-            ov[1] = (interval % NS_PER_SEC) / NS_PER_USEC;
-            ov[2] = remain / NS_PER_SEC;
-            ov[3] = (remain % NS_PER_SEC) / NS_PER_USEC;
-            /* 用户指针一律经 copy_to_user_bytes, 禁止裸解引用(见 CLAUDE.md) */
-            if (copy_to_user_bytes(ov, (void *)oldp, sizeof(ov)) < 0) {
-                regs[0] = (uint64_t)(int64_t)-EFAULT;
-                break;
-            }
-        }
-
-        regs[0] = 0;
-        break;
-#else
         regs[0] = (uint64_t)(int64_t)-ENOSYS;
         break;
-#endif
     }
 
     /*
@@ -4374,94 +3895,8 @@ void ks_handler(trap_frame_t *frame)
     */
     case 122:   /* __NR_sched_setaffinity */
     case 123: { /* __NR_sched_getaffinity */
-#if KS_ENABLE_NATIVE_TASK
-        uint64_t len = regs[1];
-        uint8_t *umask = (uint8_t *)regs[2];
-
-        if (syscall_num == 122) {
-            uint8_t tmp[128];
-
-            if (!current || !umask || len == 0) {
-                regs[0] = (uint64_t)(int64_t)-EINVAL;
-                break;
-            }
-            if (len > sizeof(tmp))
-                len = sizeof(tmp);
-            /* 签名是 (usrc, kdst, len)：用户掩码 -> 内核栈。 */
-            if (copy_from_user_bytes(umask, tmp, len) < 0) {
-                regs[0] = (uint64_t)(int64_t)-EFAULT;
-                break;
-            }
-
-            uint32_t target = UINT32_MAX;
-            uint64_t mask = 0;
-
-            for (uint32_t c = 0; c < len * 8U; c++) {
-                if ((tmp[c / 8] & (uint8_t)(1u << (c % 8))) == 0)
-                    continue;
-                if (target == UINT32_MAX)
-                    target = c;
-                if (c < 64)
-                    mask |= (1ULL << c);
-            }
-
-            if (target == UINT32_MAX || target >= g_num_cpus) {
-                regs[0] = (uint64_t)(int64_t)-EINVAL;
-                break;
-            }
-
-            /* 执行类隔离：class 0 只能 0–7，class 1 只能 8–15 */
-            if (g_num_cpus >= 16) {
-                if (current->exec_class == 1) {
-                    if (target < 8 || target > 15) {
-                        regs[0] = (uint64_t)(int64_t)-EINVAL;
-                        break;
-                    }
-                } else {
-                    if (target > 7) {
-                        regs[0] = (uint64_t)(int64_t)-EINVAL;
-                        break;
-                    }
-                }
-            }
-
-            current->cpu_affinity = target;
-            current->affinity_mask = mask;
-            regs[0] = 0;
-            break;
-        }
-
-        if (!umask || len == 0) {
-            regs[0] = 0;
-            break;
-        }
-        if (len > 128)
-            len = 128;
-
-        uint8_t k[128];
-        memset(k, 0, sizeof(k));
-
-        uint32_t lo = 0, hi = g_num_cpus ? (g_num_cpus - 1) : 0;
-        if (g_num_cpus >= 16 && current && current->exec_class == 1) {
-            lo = 8;
-            hi = 15;
-        } else if (g_num_cpus >= 16) {
-            lo = 0;
-            hi = 7;
-        }
-        for (uint32_t c = lo; c <= hi && c < 128 * 8; c++)
-            k[c / 8] |= (uint8_t)(1u << (c % 8));
-
-        if (copy_to_user_bytes(k, umask, len) < 0) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            break;
-        }
-        regs[0] = len;
-        break;
-#else
         regs[0] = (uint64_t)(int64_t)-ENOSYS;
         break;
-#endif
     }
 
     /*
@@ -4507,7 +3942,7 @@ void ks_handler(trap_frame_t *frame)
     case 227: /* riscv64/aarch64 __NR_msync */
         regs[0] = 0;
         break;
-#endif /* KS_ENABLE_FS */
+#endif
 
     case 258: /* riscv64 __NR_riscv_hwprobe: let libc fall back quietly. */
         regs[0] = (uint64_t)(int64_t)-ENOSYS;
@@ -4526,29 +3961,10 @@ void ks_handler(trap_frame_t *frame)
     case 44:    /* riscv64/aarch64 __NR_fstatfs */
     case 137:   /* x86_64 __NR_statfs */
     case 138: { /* x86_64 __NR_fstatfs */
-#if KS_ENABLE_NATIVE_FS
-        uint64_t *buf = (uint64_t *)((regs[0] && (syscall_num == 43 || syscall_num == 137)) ? regs[1] : regs[1]);
-        if (!buf) {
-            regs[0] = (uint64_t)(int64_t)-EFAULT;
-            break;
-        }
-        memset(buf, 0, 120);
-        buf[0] = 0xEF53; /* f_type = EXT4_SUPER_MAGIC */
-        buf[1] = 4096;   /* f_bsize */
-        buf[2] = 262144; /* f_blocks (1GB) */
-        buf[3] = 131072; /* f_bfree */
-        buf[4] = 131072; /* f_bavail */
-        buf[5] = 65536;  /* f_files */
-        buf[6] = 32768;  /* f_ffree */
-        buf[8] = 255;    /* f_namelen */
-        buf[9] = 4096;   /* f_frsize */
-        regs[0] = 0;
-#else
         hostfs_statfs_handler(regs, syscall_num);
-#endif
         break;
     }
-#endif /* KS_ENABLE_FS */
+#endif
 
     default:
         /*
@@ -4565,16 +3981,6 @@ void ks_handler(trap_frame_t *frame)
         break;
     }
 
-#if KS_ENABLE_NATIVE_TASK
-    /* 结束 syscall stime 计时(EXIT 类 syscall 不会到达这里) */
-    if (current && current->is_user_process && current->sc_entry_ns != 0) {
-        uint64_t now_ns = kernel_get_ns();
-        uint64_t dur_ns = (now_ns > current->sc_entry_ns) ? (now_ns - current->sc_entry_ns) : 0;
-        ks_syscall_latency(dur_ns, (uint32_t)syscall_num);
-        current->stime_ns += dur_ns;
-        current->sc_entry_ns = 0;
-    }
-#else
     /*
        Host-backed mode has no per-task sc_entry/stime fields. Measure the
        in-library syscall duration for the host latency callback instead.
@@ -4584,7 +3990,6 @@ void ks_handler(trap_frame_t *frame)
         uint64_t dur_ns = (now_ns > syscall_start_ns) ? (now_ns - syscall_start_ns) : 0;
         ks_syscall_latency(dur_ns, (uint32_t)syscall_num);
     }
-#endif
 
     /* 回填环形缓冲里的返回值。不返回的 syscall(execve/exit)走不到这里,
        那条记录会一直保持"待返回"哨兵 —— dump 时显示成 "= ?", 本身就是信息。
@@ -4605,13 +4010,8 @@ void ks_handler(trap_frame_t *frame)
        Stage 4B: 信号策略仍属于原始 avatar-next core。host-backed 模式下
        kernel/linux/core 不编译，宿主在 syscall 返回路径自行处理 pending 信号。
     */
-#if KS_ENABLE_NATIVE_TASK
-    if (current && current->is_user_process)
-        deliver_pending_signals(current, frame);
-#else
     if (ks_current_is_user_process())
         deliver_pending_signals(NULL, frame);
-#endif
 }
 
 /* ── 具体系统调用实现 ──────────────────────────────────────────── */
@@ -4641,37 +4041,24 @@ int64_t sys_write(const char *str, uint64_t len)
     if (copy_from_user_bytes(str, kbuf, len) < 0)
         return -1;
 
-#if KS_ENABLE_NATIVE_TASK
-    klog_write(kbuf, (size_t)len);
-#else
     if (ks_log_write(kbuf, (uint64_t)len) < 0)
         return -ENOSYS;
-#endif
     return (int64_t)len;
 }
 
 int64_t sys_yield(void)
 {
-#if KS_ENABLE_NATIVE_TASK
-    task_yield();
-#else
     if (ks_yield_current() < 0)
         return -1;
-#endif
     return 0;
 }
 
 int64_t sys_getpid(void)
 {
-#if KS_ENABLE_NATIVE_TASK
-    task_t *current = task_current();
-    return (int64_t)current->id;
-#else
     /* 私有 ABI 历史语义是返回线程 ID；Linux getpid 在 proc_ids_handler 中返回 tgid。 */
     if (!ks_task_identity_available())
         return -1;
     return (int64_t)ks_current_tid();
-#endif
 }
 
 int64_t sys_sleep(uint64_t ms)
@@ -4750,7 +4137,6 @@ int64_t sys_gettimeofday(struct timeval *tv, void *tz)
 #undef LINUX_REBOOT_MAGIC2A
 #undef LINUX_REBOOT_MAGIC2B
 #undef SYS_WRITE_MAX
-#undef TASK_TEST_COMPLETIONS
 #undef UTS_SET
 
 
@@ -5255,9 +4641,8 @@ void syscall_trace_dump(uint16_t pid_filter, uint32_t max)
 
    syscall-host memory port.
 
-   库的用户内存访问和进程地址空间操作只通过这里调用宿主。原生
-   fs/path 的 copy_* 以及 mm/brk.c、mm/mmap.c 在对应模块打开时提供同名
-   实现；关闭时由本文件提供 host-backed 版本。
+   库的用户内存访问和进程地址空间操作只通过这里调用宿主。原 native
+   fs/path 与 mm/brk.c、mm/mmap.c 已移除；本文件是这些符号的唯一提供者。
 */
 
 static const struct ks_host_memory_ops *g_memory_ops;
@@ -5308,8 +4693,6 @@ void ks_free(void *ptr)
         g_memory_ops->free(ptr);
 }
 
-#if !KS_ENABLE_NATIVE_FS
-/* The native fs/path implementation is the other provider of these symbols. */
 int copy_string_from_user(const char *ustr, char *kbuf, int maxlen)
 {
     if (g_memory_ops == NULL || g_memory_ops->copy_string_from_user == NULL)
@@ -5344,10 +4727,7 @@ bool user_range_accessible(const void *ptr, uint64_t len)
         return false;
     return g_memory_ops->user_range_accessible(ptr, len);
 }
-#endif /* !KS_ENABLE_NATIVE_FS */
 
-#if !KS_ENABLE_MM
-/* Native brk/mmap files are the other providers of these symbols. */
 void *sys_brk(void *addr)
 {
     if (g_memory_ops == NULL || g_memory_ops->brk == NULL)
@@ -5391,7 +4771,6 @@ uint64_t sys_mremap(uint64_t old_addr, uint64_t old_size, uint64_t new_size,
         return (uint64_t)(int64_t)-ENOSYS;
     return g_memory_ops->mremap(old_addr, old_size, new_size, flags, new_addr);
 }
-#endif /* !KS_ENABLE_MM */
 
 
 /* ============================================================================
@@ -5480,9 +4859,9 @@ int ks_shutdown(void)
    syscall-host task port (Stage 4B).
 
    The syscall library only needs a small current-task view for its host-backed
-   core: identity, TLS base, CPU accounting, sleep, exit and yield. Signals, futex,
-   process creation and the rest of avatar-next's task policy remain in the
-   original kernel/linux/core tree behind KS_ENABLE_NATIVE_TASK.
+   core: identity, TLS base, CPU accounting, sleep, exit and yield. Signals,
+   futex, process creation and the rest of the task policy are provided by the
+   host task port.
 */
 
 static const struct ks_host_task_ops *g_task_ops;
@@ -5808,19 +5187,15 @@ void ks_signal_saved_mask_set(uint64_t mask)
 /*
    SPDX-License-Identifier: MIT
 
-   Minimal host-backed core handlers (Stage 4B).
+   Host-backed core handlers.
 
-   When KS_ENABLE_NATIVE_TASK is 0, kernel/linux/core is not part of
-   the library. These symbols keep the syscall switch intact: identity, exit,
-   yield, sleep, clone (fork and CLONE_VM threads), wait, exec, signals,
-   futex WAIT/WAKE and rlimit/umask/prctl/times policy use the host task port;
-   remaining Linux process policy returns -ENOSYS until it gets a host interface.
-
-   Original implementations remain in kernel/linux/core behind
-   KS_ENABLE_NATIVE_TASK.
+   The native kernel/linux/core implementation has been removed. These
+   symbols keep the syscall switch intact: identity, exit, yield, sleep,
+   clone, wait, exec, signals, futex WAIT/WAKE and rlimit/umask/prctl/times
+   policy use the host task port; remaining Linux process policy returns
+   -ENOSYS until it gets a host interface.
 */
 
-#if !KS_ENABLE_NATIVE_TASK
 
 static void host_core_enosys(uint64_t regs[6])
 {
@@ -6032,7 +5407,7 @@ void host_execveat_handler(uint64_t regs[6], trap_frame_t *frame)
     regs[0] = (uint64_t)hostcore_exec_common((int)(int32_t)regs[0], regs[1],
                                              regs[2], regs[3], flags, frame);
 }
-#endif /* KS_ENABLE_EXEC */
+#endif
 
 #if KS_ENABLE_PROC_CREATE
 void host_clone_handler(uint64_t regs[6], trap_frame_t *frame)
@@ -7168,7 +6543,6 @@ void syscall_personality_handler(uint64_t regs[6], task_t *task)
         policy->personality = persona;
     regs[0] = (uint64_t)old;
 }
-#endif /* !KS_ENABLE_NATIVE_TASK */
 
 /* End of source-local macros. */
 #undef HOSTCORE_SS_DISABLE
@@ -7260,13 +6634,12 @@ int ks_log_write(const char *buf, uint64_t len)
 /*
    SPDX-License-Identifier: MIT
 
-   Host-backed file/fd syscall frontend (Stage 7).
+   Host-backed file/fd syscall frontend.
 
-   When KS_ENABLE_FS=1 and KS_ENABLE_NATIVE_FS=0, the
-   avatar-next fs/io tree is not compiled. These handlers keep the original
-   syscall switch and implement the file ABI through
-   struct ks_host_file_ops. The host owns the per-process fd table,
-   path resolution, console/file objects and filesystem backend.
+   The native avatar-next fs/io tree has been removed. These handlers keep the
+   syscall switch and implement the file ABI through struct ks_host_file_ops.
+   The host owns the per-process fd table, path resolution, console/file
+   objects and filesystem backend.
 
    User pointers are handled here through the host memory port. Paths and
    data buffers passed to the host are kernel addresses.
@@ -7283,7 +6656,7 @@ void ks_set_file_ops(const struct ks_host_file_ops *ops)
     g_file_ops = ops;
 }
 
-#if KS_ENABLE_FS && !KS_ENABLE_NATIVE_FS
+#if KS_ENABLE_FS
 
 #define HOSTFS_PATH_MAX 512
 #define HOSTFS_IO_CHUNK 1024
@@ -9191,7 +8564,7 @@ void umount2_handler(uint64_t regs[6], task_t *current)
                                             (int)(int32_t)regs[1]);
 }
 
-#endif /* KS_ENABLE_FS && !KS_ENABLE_NATIVE_FS */
+#endif
 
 /* End of source-local macros. */
 #undef HOSTFS_COPY_PATH_OR_RETURN
@@ -9259,7 +8632,7 @@ void ks_set_net_ops(const struct ks_host_net_ops *ops)
     g_net_ops = ops;
 }
 
-#if KS_ENABLE_NET && !KS_ENABLE_NATIVE_NET
+#if KS_ENABLE_NET
 
 static bool hostnet_available(void)
 {
@@ -9896,7 +9269,7 @@ void hostnet_recvmsg_handler(uint64_t regs[6])
     regs[0] = (uint64_t)rc;
 }
 
-#endif /* KS_ENABLE_NET && !KS_ENABLE_NATIVE_NET */
+#endif
 
 /* End of source-local macros. */
 #undef HOSTNET_MAX_ADDR
