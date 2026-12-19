@@ -119,6 +119,8 @@ struct ramfs_ofd {
 };
 
 static const char root_hello[] = "hello from rootfs\n";
+static const char root_passwd[] = "root:x:0:0:root:/root:/bin/sh\n";
+static const char root_group[] = "root:x:0:\n";
 
 static bool strcmp_p(const char *a, const char *b);
 
@@ -143,6 +145,89 @@ static struct ramfs_node g_nodes[] = {
     { "/dev/pts/2", RAMFS_CHAR, NULL, 0U, 17U },
     { "/dev/pts/3", RAMFS_CHAR, NULL, 0U, 18U },
     { "/mnt", RAMFS_DIR, NULL, 0U, 19U },
+    { "/bin/[", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 20U },
+    { "/bin/[[", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 21U },
+    { "/bin/ash", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 22U },
+    { "/bin/awk", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 23U },
+    { "/bin/base64", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 24U },
+    { "/bin/basename", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 25U },
+    { "/bin/chmod", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 26U },
+    { "/bin/chown", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 27U },
+    { "/bin/clear", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 28U },
+    { "/bin/cmp", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 29U },
+    { "/bin/comm", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 30U },
+    { "/bin/cp", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 31U },
+    { "/bin/cut", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 32U },
+    { "/bin/date", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 33U },
+    { "/bin/dd", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 34U },
+    { "/bin/diff", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 35U },
+    { "/bin/dirname", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 36U },
+    { "/bin/du", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 37U },
+    { "/bin/env", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 38U },
+    { "/bin/expr", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 39U },
+    { "/bin/false", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 40U },
+    { "/bin/find", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 41U },
+    { "/bin/free", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 42U },
+    { "/bin/grep", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 43U },
+    { "/bin/gunzip", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 44U },
+    { "/bin/gzip", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 45U },
+    { "/bin/head", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 46U },
+    { "/bin/hostname", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 47U },
+    { "/bin/id", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 48U },
+    { "/bin/ifconfig", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 49U },
+    { "/bin/install", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 50U },
+    { "/bin/ip", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 51U },
+    { "/bin/kill", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 52U },
+    { "/bin/less", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 53U },
+    { "/bin/md5sum", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 54U },
+    { "/bin/mkdir", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 55U },
+    { "/bin/mktemp", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 56U },
+    { "/bin/more", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 57U },
+    { "/bin/mount", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 58U },
+    { "/bin/mv", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 59U },
+    { "/bin/nc", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 60U },
+    { "/bin/od", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 61U },
+    { "/bin/paste", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 62U },
+    { "/bin/ping", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 63U },
+    { "/bin/printenv", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 64U },
+    { "/bin/printf", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 65U },
+    { "/bin/ps", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 66U },
+    { "/bin/pwd", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 67U },
+    { "/bin/rm", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 68U },
+    { "/bin/rmdir", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 69U },
+    { "/bin/route", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 70U },
+    { "/bin/sed", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 71U },
+    { "/bin/seq", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 72U },
+    { "/bin/sha256sum", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 73U },
+    { "/bin/sleep", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 74U },
+    { "/bin/sort", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 75U },
+    { "/bin/stat", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 76U },
+    { "/bin/stty", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 77U },
+    { "/bin/sync", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 78U },
+    { "/bin/tail", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 79U },
+    { "/bin/tar", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 80U },
+    { "/bin/tee", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 81U },
+    { "/bin/test", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 82U },
+    { "/bin/timeout", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 83U },
+    { "/bin/touch", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 84U },
+    { "/bin/tr", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 85U },
+    { "/bin/true", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 86U },
+    { "/bin/tty", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 87U },
+    { "/bin/umount", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 88U },
+    { "/bin/uname", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 89U },
+    { "/bin/uniq", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 90U },
+    { "/bin/uptime", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 91U },
+    { "/bin/vi", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 92U },
+    { "/bin/wc", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 93U },
+    { "/bin/wget", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 94U },
+    { "/bin/which", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 95U },
+    { "/bin/whoami", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 96U },
+    { "/bin/xargs", RAMFS_FILE, (const uint8_t *)busybox_elf_start, 0U, 97U },
+    { "/etc", RAMFS_DIR, NULL, 0U, 98U },
+    { "/etc/passwd", RAMFS_FILE, (const uint8_t *)root_passwd,
+      sizeof(root_passwd) - 1U, 99U },
+    { "/etc/group", RAMFS_FILE, (const uint8_t *)root_group,
+      sizeof(root_group) - 1U, 100U },
 };
 
 static struct ramfs_fd g_boot_fds[RAMFS_MAX_FDS];
@@ -876,10 +961,13 @@ void ramfs_init(void)
 {
     ramfs_fd_table_init(g_boot_fds);
     ramfs_set_active_fds(g_boot_fds);
-    for (size_t i = 4U; i <= 7U; i++)
-        g_nodes[i].size = (uint64_t)(busybox_elf_end - busybox_elf_start);
-    g_nodes[9].size = (uint64_t)(busybox_elf_end - busybox_elf_start);
-    g_nodes[11].size = (uint64_t)(user_elf_end - user_elf_start);
+    for (size_t i = 0U; i < sizeof(g_nodes) / sizeof(g_nodes[0]); i++) {
+        if (g_nodes[i].data == (const uint8_t *)busybox_elf_start)
+            g_nodes[i].size =
+                (uint64_t)(busybox_elf_end - busybox_elf_start);
+        else if (g_nodes[i].data == (const uint8_t *)user_elf_start)
+            g_nodes[i].size = (uint64_t)(user_elf_end - user_elf_start);
+    }
 }
 
 int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode)
@@ -1462,15 +1550,94 @@ static const struct ramfs_dirent_desc root_entries[] = {
     { "dev", KS_DT_DIR, 3U },
     { "hello", KS_DT_REG, 4U },
     { "mnt", KS_DT_DIR, 19U },
+    { "etc", KS_DT_DIR, 98U },
 };
 static const struct ramfs_dirent_desc bin_entries[] = {
     { ".", KS_DT_DIR, 2U },
     { "..", KS_DT_DIR, 1U },
+    { "[", KS_DT_REG, 20U },
+    { "[[", KS_DT_REG, 21U },
+    { "ash", KS_DT_REG, 22U },
+    { "awk", KS_DT_REG, 23U },
+    { "base64", KS_DT_REG, 24U },
+    { "basename", KS_DT_REG, 25U },
     { "busybox", KS_DT_REG, 5U },
-    { "sh", KS_DT_REG, 6U },
     { "cat", KS_DT_REG, 7U },
+    { "chmod", KS_DT_REG, 26U },
+    { "chown", KS_DT_REG, 27U },
+    { "clear", KS_DT_REG, 28U },
+    { "cmp", KS_DT_REG, 29U },
+    { "comm", KS_DT_REG, 30U },
+    { "cp", KS_DT_REG, 31U },
+    { "cut", KS_DT_REG, 32U },
+    { "date", KS_DT_REG, 33U },
+    { "dd", KS_DT_REG, 34U },
+    { "diff", KS_DT_REG, 35U },
+    { "dirname", KS_DT_REG, 36U },
+    { "du", KS_DT_REG, 37U },
     { "echo", KS_DT_REG, 8U },
+    { "env", KS_DT_REG, 38U },
+    { "expr", KS_DT_REG, 39U },
+    { "false", KS_DT_REG, 40U },
+    { "find", KS_DT_REG, 41U },
+    { "free", KS_DT_REG, 42U },
+    { "grep", KS_DT_REG, 43U },
+    { "gunzip", KS_DT_REG, 44U },
+    { "gzip", KS_DT_REG, 45U },
+    { "head", KS_DT_REG, 46U },
+    { "hostname", KS_DT_REG, 47U },
+    { "id", KS_DT_REG, 48U },
+    { "ifconfig", KS_DT_REG, 49U },
+    { "install", KS_DT_REG, 50U },
+    { "ip", KS_DT_REG, 51U },
+    { "kill", KS_DT_REG, 52U },
+    { "less", KS_DT_REG, 53U },
     { "ls", KS_DT_REG, 10U },
+    { "md5sum", KS_DT_REG, 54U },
+    { "mkdir", KS_DT_REG, 55U },
+    { "mktemp", KS_DT_REG, 56U },
+    { "more", KS_DT_REG, 57U },
+    { "mount", KS_DT_REG, 58U },
+    { "mv", KS_DT_REG, 59U },
+    { "nc", KS_DT_REG, 60U },
+    { "od", KS_DT_REG, 61U },
+    { "paste", KS_DT_REG, 62U },
+    { "ping", KS_DT_REG, 63U },
+    { "printenv", KS_DT_REG, 64U },
+    { "printf", KS_DT_REG, 65U },
+    { "ps", KS_DT_REG, 66U },
+    { "pwd", KS_DT_REG, 67U },
+    { "rm", KS_DT_REG, 68U },
+    { "rmdir", KS_DT_REG, 69U },
+    { "route", KS_DT_REG, 70U },
+    { "sed", KS_DT_REG, 71U },
+    { "seq", KS_DT_REG, 72U },
+    { "sh", KS_DT_REG, 6U },
+    { "sha256sum", KS_DT_REG, 73U },
+    { "sleep", KS_DT_REG, 74U },
+    { "sort", KS_DT_REG, 75U },
+    { "stat", KS_DT_REG, 76U },
+    { "stty", KS_DT_REG, 77U },
+    { "sync", KS_DT_REG, 78U },
+    { "tail", KS_DT_REG, 79U },
+    { "tar", KS_DT_REG, 80U },
+    { "tee", KS_DT_REG, 81U },
+    { "test", KS_DT_REG, 82U },
+    { "timeout", KS_DT_REG, 83U },
+    { "touch", KS_DT_REG, 84U },
+    { "tr", KS_DT_REG, 85U },
+    { "true", KS_DT_REG, 86U },
+    { "tty", KS_DT_REG, 87U },
+    { "umount", KS_DT_REG, 88U },
+    { "uname", KS_DT_REG, 89U },
+    { "uniq", KS_DT_REG, 90U },
+    { "uptime", KS_DT_REG, 91U },
+    { "vi", KS_DT_REG, 92U },
+    { "wc", KS_DT_REG, 93U },
+    { "wget", KS_DT_REG, 94U },
+    { "which", KS_DT_REG, 95U },
+    { "whoami", KS_DT_REG, 96U },
+    { "xargs", KS_DT_REG, 97U },
     { "usertest", KS_DT_REG, 12U },
 };
 static const struct ramfs_dirent_desc dev_entries[] = {
@@ -1495,6 +1662,13 @@ static const struct ramfs_dirent_desc mnt_entries[] = {
     { "..", KS_DT_DIR, 1U },
 };
 
+static const struct ramfs_dirent_desc etc_entries[] = {
+    { ".", KS_DT_DIR, 98U },
+    { "..", KS_DT_DIR, 1U },
+    { "passwd", KS_DT_REG, 99U },
+    { "group", KS_DT_REG, 100U },
+};
+
 static const struct ramfs_dirent_desc *ramfs_dir_table(
     const struct ramfs_node *node, size_t *count)
 {
@@ -1517,6 +1691,10 @@ static const struct ramfs_dirent_desc *ramfs_dir_table(
     if (strcmp_p(node->path, "/mnt")) {
         *count = sizeof(mnt_entries) / sizeof(mnt_entries[0]);
         return mnt_entries;
+    }
+    if (strcmp_p(node->path, "/etc")) {
+        *count = sizeof(etc_entries) / sizeof(etc_entries[0]);
+        return etc_entries;
     }
     *count = 0U;
     return NULL;
