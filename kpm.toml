@@ -22,12 +22,12 @@ source = "git:https://github.com/kstar-labs/km#9ced627bf1b252bd2005647fa2b923f65
 name = "kt"
 source = "git:https://github.com/kstar-labs/kt#190ab884cc64bed59c8cf343ff5c54343cf8cdfc"
 
-# Local ks/kproc while these libraries are not yet published from this tree.
-# Switch to git:https://github.com/kstar-labs/<name>#<commit> after pushing.
-[[package]]
-name = "ks"
-source = "path:/home/ajax/Desktop/Project/Kernel/ks-lab"
-
+# Linux ABI/kproc branch: kproc 0.4.0 and ks from its linux-abi-kproc branch.
+# kproc is listed first because its generated header is needed by ks's generator.
 [[package]]
 name = "kproc"
-source = "path:/home/ajax/Desktop/Project/Kernel/kproc"
+source = "git:https://github.com/kstar-labs/kproc#4c4688bf00eca15104daf2d20dbb3734576d8660"
+
+[[package]]
+name = "ks"
+source = "git:https://github.com/kstar-labs/ks#3875bc363bf3c532d611fda9a4f95ab2f852bbf8"

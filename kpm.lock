@@ -73,27 +73,12 @@ build_cflags = []
 manifest_hash = "3a82805eff2b82943b6025a86b7a227ca565651af3ff2b34ae4ec5d8b7c2d9b6"
 
 [[package]]
-name = "ks"
-version = "0.5.0"
-license = "MIT"
-contract = "ks-host-1"
-repository = "https://github.com/kstar-labs/ks"
-source = "path:/home/ajax/Desktop/Project/Kernel/ks-lab"
-source_commit = "3875bc363bf3c532d611fda9a4f95ab2f852bbf8"
-source_dirty = false
-generator = ["make", "single-header"]
-generator_version = "0.5.0"
-include = ["include"]
-build_cflags = []
-manifest_hash = "a6b4795d7c3a1cb57dbc9de4995ae958baeb944d4eb2fc88d88b59b9be070866"
-
-[[package]]
 name = "kproc"
 version = "0.4.0"
 license = "MIT"
 contract = "kproc-host-1"
 repository = "https://github.com/kstar-labs/kproc"
-source = "path:/home/ajax/Desktop/Project/Kernel/kproc"
+source = "git:https://github.com/kstar-labs/kproc#4c4688bf00eca15104daf2d20dbb3734576d8660"
 source_commit = "4c4688bf00eca15104daf2d20dbb3734576d8660"
 source_dirty = false
 generator = ["make", "single-header"]
@@ -101,6 +86,21 @@ generator_version = "0.4.0"
 include = ["include"]
 build_cflags = []
 manifest_hash = "8e229744f4e8f6f3b1a4685c273711f92da5f97e08af63d1787e8ebc92f4eeaa"
+
+[[package]]
+name = "ks"
+version = "0.5.0"
+license = "MIT"
+contract = "ks-host-1"
+repository = "https://github.com/kstar-labs/ks"
+source = "git:https://github.com/kstar-labs/ks#3875bc363bf3c532d611fda9a4f95ab2f852bbf8"
+source_commit = "3875bc363bf3c532d611fda9a4f95ab2f852bbf8"
+source_dirty = false
+generator = ["make", "single-header"]
+generator_version = "0.5.0"
+include = ["include"]
+build_cflags = []
+manifest_hash = "a6b4795d7c3a1cb57dbc9de4995ae958baeb944d4eb2fc88d88b59b9be070866"
 
 [[artifact]]
 package = "kb"
@@ -145,16 +145,16 @@ sha256 = "91a9374316240568a6f193d039509260a736e1dbb14d6f2762cf72d0568de2f7"
 size = 208523
 
 [[artifact]]
-package = "ks"
-path = "include/ks.h"
-sha256 = "89c7a187c997e9dd075fabeea99e17bab975e2674c0160351ced890884bb442d"
-size = 293030
-
-[[artifact]]
 package = "kproc"
 path = "include/kproc.h"
 sha256 = "f85875cab1f1e6a0f2bddb192fd3763df2b64153cd8f53fd3cab3fd59c958366"
 size = 113351
+
+[[artifact]]
+package = "ks"
+path = "include/ks.h"
+sha256 = "89c7a187c997e9dd075fabeea99e17bab975e2674c0160351ced890884bb442d"
+size = 293030
 
 [[dependency]]
 package = "kb"
@@ -175,6 +175,12 @@ constraint = "^0.1"
 resolved = "0.1.0"
 
 [[dependency]]
+package = "kproc"
+name = "ktypes"
+constraint = "^0.1"
+resolved = "0.1.0"
+
+[[dependency]]
 package = "ks"
 name = "ktypes"
 constraint = "^0.1"
@@ -185,9 +191,3 @@ package = "ks"
 name = "kproc"
 constraint = "^0.4"
 resolved = "0.4.0"
-
-[[dependency]]
-package = "kproc"
-name = "ktypes"
-constraint = "^0.1"
-resolved = "0.1.0"
