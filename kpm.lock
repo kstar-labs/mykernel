@@ -25,14 +25,15 @@ version = "0.4.0"
 license = "MIT"
 contract = "kb-1"
 repository = "https://github.com/kstar-labs/kb"
-source = "git:https://github.com/kstar-labs/kb#dcc3a4360ca9eaeb4f7abf66b32f7aa4ec84b0e7"
-source_commit = "dcc3a4360ca9eaeb4f7abf66b32f7aa4ec84b0e7"
+source = "git:https://github.com/kstar-labs/kb#340ec2ca2897b5510fb1aa5fb691196ec10ec01b"
+source_commit = "340ec2ca2897b5510fb1aa5fb691196ec10ec01b"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.4.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "e406b093dabdfe9f704939ff33e691e1e3406e57f2e937046f3d1954751c976b"
+build_sources = ["kpm/kb_impl.c"]
+manifest_hash = "2b5b52a182b35a3651e79eb59b64f991b323332f6756b40e8533580ac52c5455"
 
 [[package]]
 name = "ktypes"
@@ -47,6 +48,7 @@ generator = []
 generator_version = ""
 include = ["include"]
 build_cflags = []
+build_sources = []
 manifest_hash = "4ddf6172694e1e854e2e016fdb4d5b7ded339d2726f09c411629f122627b3b47"
 
 [[package]]
@@ -55,14 +57,15 @@ version = "0.3.0"
 license = "MIT"
 contract = "km-host-1"
 repository = "https://github.com/kstar-labs/km"
-source = "git:https://github.com/kstar-labs/km#9ced627bf1b252bd2005647fa2b923f65b60775a"
-source_commit = "9ced627bf1b252bd2005647fa2b923f65b60775a"
+source = "git:https://github.com/kstar-labs/km#f5ceece29cc5024471fb8fe66850b101d1547a7a"
+source_commit = "f5ceece29cc5024471fb8fe66850b101d1547a7a"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.3.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "0e5744144aa584906b38759d9f2386a2bd30f4d00ed96de931c722f21f02a234"
+build_sources = ["kpm/km_impl.c"]
+manifest_hash = "638abc3278f35231ec576d70c8e49e004943a7abc30987ecd0945499ec3a5d0b"
 
 [[package]]
 name = "kt"
@@ -70,14 +73,15 @@ version = "0.1.0"
 license = "MIT"
 contract = "kt-host-1"
 repository = "https://github.com/kstar-labs/kt"
-source = "git:https://github.com/kstar-labs/kt#190ab884cc64bed59c8cf343ff5c54343cf8cdfc"
-source_commit = "190ab884cc64bed59c8cf343ff5c54343cf8cdfc"
+source = "git:https://github.com/kstar-labs/kt#ff959477210cd5fb45c05959df1e26c6711fca4a"
+source_commit = "ff959477210cd5fb45c05959df1e26c6711fca4a"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.1.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "3a82805eff2b82943b6025a86b7a227ca565651af3ff2b34ae4ec5d8b7c2d9b6"
+build_sources = ["kpm/kt_impl.c"]
+manifest_hash = "08e631d1cb2651e17a72685762c3f1a0bebbe80880221572bb73d44edf0ede5f"
 
 [[package]]
 name = "kproc"
@@ -85,14 +89,15 @@ version = "0.4.0"
 license = "MIT"
 contract = "kproc-host-1"
 repository = "https://github.com/kstar-labs/kproc"
-source = "git:https://github.com/kstar-labs/kproc#4c4688bf00eca15104daf2d20dbb3734576d8660"
-source_commit = "4c4688bf00eca15104daf2d20dbb3734576d8660"
+source = "git:https://github.com/kstar-labs/kproc#16fd4fc2eda8671d38ed2509fa42c658d108a176"
+source_commit = "16fd4fc2eda8671d38ed2509fa42c658d108a176"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.4.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "8e229744f4e8f6f3b1a4685c273711f92da5f97e08af63d1787e8ebc92f4eeaa"
+build_sources = ["kpm/kproc_impl.c"]
+manifest_hash = "0f68cdee96d213c03eabc9230a9ac1eec835430cbcb86ac8b548a7e2019d07cd"
 
 [[package]]
 name = "ks"
@@ -100,14 +105,15 @@ version = "0.5.0"
 license = "MIT"
 contract = "ks-host-1"
 repository = "https://github.com/kstar-labs/ks"
-source = "git:https://github.com/kstar-labs/ks#5cefe1d68f12c954e752d4fe5f55410ffd9eb446"
-source_commit = "5cefe1d68f12c954e752d4fe5f55410ffd9eb446"
+source = "git:https://github.com/kstar-labs/ks#f9506affe538ce6a4b626c11c951e2e07c882477"
+source_commit = "f9506affe538ce6a4b626c11c951e2e07c882477"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.5.0"
 include = ["include"]
 build_cflags = []
-manifest_hash = "a6b4795d7c3a1cb57dbc9de4995ae958baeb944d4eb2fc88d88b59b9be070866"
+build_sources = ["kpm/ks_impl.c"]
+manifest_hash = "3ed91558751e2a6e788c9be79c1e31b7b45a08684303c85e71f85417065ac4ea"
 
 [[artifact]]
 package = "kb"
@@ -134,6 +140,12 @@ sha256 = "a1820765bbeb68885f50588f6e5f86eed85031e9c003fdf3e2411fc5634b97d2"
 size = 4239
 
 [[artifact]]
+package = "kb"
+path = "kpm/kb_impl.c"
+sha256 = "8cf8f0337b587a7f0ab715bdd282343d62446ef0e91187375c4d8fb30e3a792a"
+size = 42
+
+[[artifact]]
 package = "ktypes"
 path = "include/ktypes.h"
 sha256 = "2e6d119c3e54c1dc5bb2dbd746095d4571e68ed203fc8c580922cdf9c0819c9a"
@@ -146,10 +158,22 @@ sha256 = "3b4aaee82dc96bab13a6ab4d427ec4eafb28c19dcc80dafbf6236846266d0f44"
 size = 220858
 
 [[artifact]]
+package = "km"
+path = "kpm/km_impl.c"
+sha256 = "fa70f2b7dd263825203a8887ae7febcee7b87912d0da23c38daf67730c09e144"
+size = 42
+
+[[artifact]]
 package = "kt"
 path = "include/kt.h"
 sha256 = "91a9374316240568a6f193d039509260a736e1dbb14d6f2762cf72d0568de2f7"
 size = 208523
+
+[[artifact]]
+package = "kt"
+path = "kpm/kt_impl.c"
+sha256 = "511d48bc9269abe8e98db6a5a859df5ac9f97cc84d3907733d688b2cbb7175f5"
+size = 42
 
 [[artifact]]
 package = "kproc"
@@ -158,10 +182,22 @@ sha256 = "f85875cab1f1e6a0f2bddb192fd3763df2b64153cd8f53fd3cab3fd59c958366"
 size = 113351
 
 [[artifact]]
+package = "kproc"
+path = "kpm/kproc_impl.c"
+sha256 = "c0985b3118a8f2af2b77c7b3bcefa2923661705b92ab11d1e829671f4fe0a0ec"
+size = 48
+
+[[artifact]]
 package = "ks"
 path = "include/ks.h"
 sha256 = "1bbcaaa401fdfa19c316d9673fa0d5c768c7d1890913883d622c719a321a1349"
 size = 300574
+
+[[artifact]]
+package = "ks"
+path = "kpm/ks_impl.c"
+sha256 = "56860da5eeb64b9484c76bc2e3b882cd6afba80e3d5669bafa42bd19bd00fcbd"
+size = 161
 
 [[dependency]]
 package = "kb"

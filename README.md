@@ -41,6 +41,11 @@ boot
 仓库已经包含构建所需的 `.kpm/vendor/` 生成头；不需要先执行 `kpm sync`。默认 target 是
 `x86_64-qemu-q35-multiboot1`；AArch64 target 名为 `aarch64-qemu-virt`。
 
+`kb`、`km`、`kt`、`kproc`、`ks` 的单头实现单元由各自 package 的 `[build].sources`
+提供。`kpm sync` 会把它们 stage 到 `.kpm/vendor/<package>/kpm/`，构建时自动加入依赖
+该包的 compile group，因此源码树中不再保存 `*_impl.c`。`ks` 的实现源仍依赖 mykernel
+提供的 `src/host/ks_shim.h`。
+
 ```sh
 # x86_64
 kpm build

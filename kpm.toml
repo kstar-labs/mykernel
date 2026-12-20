@@ -8,7 +8,7 @@ registry = "https://cxc.net.cn/kpm"
 
 [[package]]
 name = "kb"
-source = "git:https://github.com/kstar-labs/kb#dcc3a4360ca9eaeb4f7abf66b32f7aa4ec84b0e7"
+source = "git:https://github.com/kstar-labs/kb#340ec2ca2897b5510fb1aa5fb691196ec10ec01b"
 
 [[package]]
 name = "ktypes"
@@ -16,18 +16,18 @@ source = "git:https://github.com/kstar-labs/ktypes#3df5d22c07de7b039c1e475f83188
 
 [[package]]
 name = "km"
-source = "git:https://github.com/kstar-labs/km#9ced627bf1b252bd2005647fa2b923f65b60775a"
+source = "git:https://github.com/kstar-labs/km#f5ceece29cc5024471fb8fe66850b101d1547a7a"
 
 [[package]]
 name = "kt"
-source = "git:https://github.com/kstar-labs/kt#190ab884cc64bed59c8cf343ff5c54343cf8cdfc"
+source = "git:https://github.com/kstar-labs/kt#ff959477210cd5fb45c05959df1e26c6711fca4a"
 
 # Linux ABI/kproc branch: kproc 0.4.0 and ks from its linux-abi-kproc branch.
 # kproc is listed first because its generated header is needed by ks's generator.
 [[package]]
 name = "kproc"
-source = "git:https://github.com/kstar-labs/kproc#4c4688bf00eca15104daf2d20dbb3734576d8660"
+source = "git:https://github.com/kstar-labs/kproc#16fd4fc2eda8671d38ed2509fa42c658d108a176"
 
 [[package]]
 name = "ks"
-source = "git:https://github.com/kstar-labs/ks#5cefe1d68f12c954e752d4fe5f55410ffd9eb446"
+source = "git:https://github.com/kstar-labs/ks#f9506affe538ce6a4b626c11c951e2e07c882477"
