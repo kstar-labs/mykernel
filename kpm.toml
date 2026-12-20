@@ -25,3 +25,9 @@ source = "git:https://github.com/kstar-labs/kt#190ab884cc64bed59c8cf343ff5c54343
 [[package]]
 name = "ks"
 source = "git:https://github.com/kstar-labs/ks#d068c1ad09aff94ad5a2ca89281389688a9d8ce4"
+
+# Local kproc while the library is not yet published from this tree.
+# Switch to git:https://github.com/kstar-labs/kproc#<commit> after pushing.
+[[package]]
+name = "kproc"
+source = "path:/home/ajax/Desktop/Project/Kernel/kproc"

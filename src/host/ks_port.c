@@ -11,7 +11,8 @@
 #include "kb.h"
 #include "kt.h"
 #include "user_memory.h"
-#include "user_space.h"
+#include "user_layout.h"
+#include "user_vm.h"
 #include "user_process.h"
 
 static uint32_t port_current_pid(void) { return user_process_current_pid(); }
@@ -108,29 +109,29 @@ static int port_log_write(const char *buf, uint64_t len)
 
 static int port_copy_from_user(void *kdst, const void *usrc, uint64_t len)
 {
-    return user_space_copy_from_user(kdst, usrc, (size_t)len) ? 0 : -1;
+    return user_vm_copy_from_user(kdst, usrc, (size_t)len) ? 0 : -1;
 }
 
 static int port_copy_to_user(void *udst, const void *ksrc, uint64_t len)
 {
-    return user_space_copy_to_user(udst, ksrc, (size_t)len) ? 0 : -1;
+    return user_vm_copy_to_user(udst, ksrc, (size_t)len) ? 0 : -1;
 }
 
 static int port_copy_string_from_user(const char *usrc, char *kdst,
                                       int maxlen)
 {
-    return user_space_copy_string_from_user(usrc, kdst, maxlen);
+    return user_vm_copy_string_from_user(usrc, kdst, maxlen);
 }
 
 static int port_copy_string_to_user(const char *ksrc, char *udst,
                                     int maxlen)
 {
-    return user_space_copy_string_to_user(ksrc, udst, maxlen);
+    return user_vm_copy_string_to_user(ksrc, udst, maxlen);
 }
 
 static bool port_user_range_accessible(const void *uptr, uint64_t len)
 {
-    return user_space_range_accessible(uptr, (size_t)len);
+    return user_vm_range_accessible(uptr, (size_t)len);
 }
 
 static uint64_t port_page_size(void)

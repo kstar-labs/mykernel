@@ -10,7 +10,7 @@ name = "x86_64-qemu-q35-multiboot1"
 arch = "x86_64"
 platform = "qemu-q35"
 boot = "multiboot1"
-config_hash = "9e4f1ff5f73fd8febf91ff607fcfd457ce5a6db530648adf1396b64fae8e3885"
+config_hash = "14fac11a88665ac9b9caeae0848580dea2699a6d3c635f2ea5148963d47fa52a"
 
 [[package]]
 name = "kb"
@@ -87,6 +87,21 @@ include = ["include"]
 build_cflags = []
 manifest_hash = "2501be016ff21b32d2f88ee2ccf640d05fb26ffe3ada12fc2592ec2dcdeb4b35"
 
+[[package]]
+name = "kproc"
+version = "0.2.1"
+license = "MIT"
+contract = "kproc-host-1"
+repository = "https://github.com/kstar-labs/kproc"
+source = "path:/home/ajax/Desktop/Project/Kernel/kproc"
+source_commit = "61be59dad2473837c09aa5e8aea183f56c930a3a"
+source_dirty = false
+generator = ["make", "single-header"]
+generator_version = "0.2.1"
+include = ["include"]
+build_cflags = []
+manifest_hash = "7693f0c850fa026a8e2c1f8e3295c2b1af98da8477842e22bbae8f57e7a66a42"
+
 [[artifact]]
 package = "kb"
 path = "include/kb.h"
@@ -135,6 +150,12 @@ path = "include/ks.h"
 sha256 = "7a102d2eb9bdd955a6ab272427e08e6479f14f70b64faa549208709d021f302f"
 size = 293061
 
+[[artifact]]
+package = "kproc"
+path = "include/kproc.h"
+sha256 = "cfcd3324bdd53957f908ea35735c256986846e9f975f1b133e8d638475cb31c1"
+size = 60592
+
 [[dependency]]
 package = "kb"
 name = "ktypes"
@@ -155,6 +176,12 @@ resolved = "0.1.0"
 
 [[dependency]]
 package = "ks"
+name = "ktypes"
+constraint = "^0.1"
+resolved = "0.1.0"
+
+[[dependency]]
+package = "kproc"
 name = "ktypes"
 constraint = "^0.1"
 resolved = "0.1.0"

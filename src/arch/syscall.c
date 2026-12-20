@@ -14,6 +14,7 @@
 #define MSR_LSTAR          0xC0000082U
 #define MSR_FMASK          0xC0000084U
 #define EFER_SCE           (1ULL << 0)
+#define EFER_NXE           (1ULL << 11)
 #define SYSCALL_FMASK      0x600ULL /* clear IF and DF */
 
 extern void mykernel_syscall_entry(void);
@@ -38,11 +39,34 @@ static inline void syscall_wrmsr(uint32_t msr, uint64_t value)
     __asm__ volatile("wrmsr" : : "a"(low), "d"(high), "c"(msr) : "memory");
 }
 
+static bool syscall_cpu_has_nx(void)
+{
+    uint32_t eax;
+    uint32_t ebx;
+    uint32_t ecx;
+    uint32_t edx;
+    uint32_t max_extended;
+
+    __asm__ volatile("cpuid"
+                     : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
+                     : "a"(0x80000000U));
+    max_extended = eax;
+    if (max_extended < 0x80000001U)
+        return false;
+    __asm__ volatile("cpuid"
+                     : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
+                     : "a"(0x80000001U));
+    return (edx & (1U << 20)) != 0U;
+}
+
 void mykernel_syscall_init(void)
 {
     uint64_t efer = syscall_rdmsr(MSR_EFER);
+    uint64_t flags = EFER_SCE;
 
-    syscall_wrmsr(MSR_EFER, efer | EFER_SCE);
+    if (syscall_cpu_has_nx())
+        flags |= EFER_NXE;
+    syscall_wrmsr(MSR_EFER, efer | flags);
     /* SYSCALL enters with kernel CS=0x10, SS=0x18.  Return uses iretq. */
     syscall_wrmsr(MSR_STAR, (uint64_t)0x10U << 32);
     syscall_wrmsr(MSR_LSTAR, (uint64_t)(uintptr_t)mykernel_syscall_entry);

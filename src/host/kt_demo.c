@@ -18,10 +18,8 @@
 #include "lapic.h"
 #include "memory.h"
 #include "smp.h"
-#include "user_loader.h"
 #include "user_mode.h"
 #include "user_process.h"
-#include "user_space.h"
 
 static volatile uint64_t g_worker_cpus;
 

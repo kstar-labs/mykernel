@@ -1,10 +1,12 @@
-/* Minimal user break and anonymous mmap host operations. */
+/* Linux user memory host port: kproc handles brk/mmap, host handles files. */
 #include "user_memory.h"
 
 #include "km.h"
+#include "kproc.h"
 #include "ramfs.h"
-#include "user_process.h"
-#include "user_space.h"
+#include "user_layout.h"
+#include "user_vm.h"
+
 #define PROT_READ       0x1
 #define PROT_WRITE      0x2
 #define PROT_EXEC       0x4
@@ -19,49 +21,61 @@ static uint64_t align_up_page(uint64_t value)
     return (value + KM_PAGE_SIZE - 1U) & ~(KM_PAGE_SIZE - 1U);
 }
 
+static struct kproc_process *current_process(void)
+{
+    return kproc_process_current();
+}
+
+static uint64_t brk_current_of(const struct kproc_process *process)
+{
+    if (process == NULL)
+        return USER_BRK_BASE;
+    return process->brk_current != 0U ? process->brk_current
+                                      : process->brk_base;
+}
+
+static int memory_status(enum kproc_status status)
+{
+    switch (status) {
+    case KPROC_OK:
+        return 0;
+    case KPROC_ERR_NOMEM:
+        return -ENOMEM;
+    case KPROC_ERR_FAULT:
+        return -EFAULT;
+    case KPROC_ERR_UNSUPPORTED:
+        return -ENOSYS;
+    case KPROC_ERR_RANGE:
+    case KPROC_ERR_INVALID:
+    default:
+        return -EINVAL;
+    }
+}
+
 void *user_memory_brk(void *addr)
 {
-    uint64_t old = user_process_brk_current();
-    uint64_t new_addr = (uint64_t)(uintptr_t)addr;
+    struct kproc_process *process = current_process();
+    uint64_t old = brk_current_of(process);
+    uint64_t out = old;
+    enum kproc_status status;
 
-    if (new_addr == 0U)
+    if (process == NULL)
         return (void *)(uintptr_t)old;
-    if (new_addr < USER_BRK_BASE || new_addr > USER_MAP_BASE)
+    status = kproc_process_brk(process, (uint64_t)(uintptr_t)addr, &out);
+    if (status != KPROC_OK)
         return (void *)(uintptr_t)old;
-    if (new_addr > old) {
-        uint64_t start = align_up_page(old);
-        uint64_t end = align_up_page(new_addr);
-        uint64_t va;
-
-        if (end == 0U || end > USER_MAP_BASE)
-            return (void *)(uintptr_t)old;
-        for (va = start; va < end; va += KM_PAGE_SIZE) {
-            if (user_space_alloc_map_page(va, true, true) == 0U) {
-                for (uint64_t undo = start; undo < va; undo += KM_PAGE_SIZE)
-                    (void)user_space_unmap_page(undo);
-                return (void *)(uintptr_t)old;
-            }
-        }
-        user_process_set_brk_current(new_addr);
-        return (void *)(uintptr_t)new_addr;
-    } else if (new_addr < old) {
-        uint64_t start = align_up_page(new_addr);
-        uint64_t end = align_up_page(old);
-        uint64_t va;
-
-        for (va = start; va < end; va += KM_PAGE_SIZE)
-            (void)user_space_unmap_page(va);
-        user_process_set_brk_current(new_addr);
-        return (void *)(uintptr_t)new_addr;
-    }
-    return (void *)(uintptr_t)old;
+    return (void *)(uintptr_t)out;
 }
 
 void *user_memory_sbrk(int64_t increment)
 {
-    uint64_t old = user_process_brk_current();
+    struct kproc_process *process = current_process();
+    uint64_t old;
     uint64_t want;
 
+    if (process == NULL)
+        return (void *)(uintptr_t)(intptr_t)-ENOMEM;
+    old = brk_current_of(process);
     if (increment > 0) {
         if ((uint64_t)increment > ~(uint64_t)0 - old)
             return (void *)(uintptr_t)(intptr_t)-ENOMEM;
@@ -69,7 +83,7 @@ void *user_memory_sbrk(int64_t increment)
     } else {
         uint64_t dec = (uint64_t)(-increment);
 
-        if (dec > old - USER_BRK_BASE)
+        if (dec > old - process->brk_base)
             return (void *)(uintptr_t)(intptr_t)-ENOMEM;
         want = old - dec;
     }
@@ -81,23 +95,22 @@ void *user_memory_sbrk(int64_t increment)
 uint64_t user_memory_mmap(uint64_t addr, uint64_t len, int prot, int flags,
                           int fd, uint64_t offset)
 {
+    struct kproc_process *process = current_process();
     const uint8_t *file_data = NULL;
     uint64_t file_size = 0U;
     uint64_t size;
-    uint64_t base;
-    uint64_t old_next = user_process_map_next();
-    uint64_t stack_bottom = USER_STACK_TOP -
-                            (uint64_t)USER_STACK_PAGES * KM_PAGE_SIZE;
-    bool write = (prot & PROT_WRITE) != 0;
+    uint64_t base = 0U;
+    bool file_mapping = (flags & KPROC_MAP_ANONYMOUS) == 0;
+    enum kproc_status status;
 
+    if (process == NULL)
+        return (uint64_t)(int64_t)-ENOMEM;
     if (len == 0U)
         return (uint64_t)(int64_t)-EINVAL;
-    if (len > ~(uint64_t)0 - (KM_PAGE_SIZE - 1U))
-        return (uint64_t)(int64_t)-ENOMEM;
     size = align_up_page(len);
     if (size == 0U)
         return (uint64_t)(int64_t)-ENOMEM;
-    if ((flags & MAP_ANONYMOUS) == 0U) {
+    if (file_mapping) {
         int rc;
 
         if ((offset & (KM_PAGE_SIZE - 1U)) != 0U)
@@ -106,127 +119,50 @@ uint64_t user_memory_mmap(uint64_t addr, uint64_t len, int prot, int flags,
         if (rc < 0)
             return (uint64_t)(int64_t)rc;
     }
-    if ((flags & MAP_FIXED) != 0U) {
-        if ((addr & (KM_PAGE_SIZE - 1U)) != 0U)
-            return (uint64_t)(int64_t)-EINVAL;
-        base = addr;
-        if (base < KM_PAGE_SIZE || base > stack_bottom ||
-            size > stack_bottom - base)
-            return (uint64_t)(int64_t)-EINVAL;
-    } else {
-        base = align_up_page(user_process_map_next());
-        if (base == 0U || base < USER_MAP_BASE || base > stack_bottom ||
-            size > stack_bottom - base)
-            return (uint64_t)(int64_t)-ENOMEM;
-    }
+    status = kproc_process_mmap(process, addr, len, (uint32_t)prot,
+                                (uint32_t)flags | KPROC_MAP_ANONYMOUS, &base);
+    if (status != KPROC_OK)
+        return (uint64_t)(int64_t)memory_status(status);
+    if (file_mapping && prot != 0) {
+        for (uint64_t page = 0U; page < size; page += KM_PAGE_SIZE) {
+            uint64_t copy;
+            enum kproc_status copy_status;
 
-    if (prot == 0) {
-        if ((flags & MAP_FIXED) != 0U) {
-            for (uint64_t va = base; va < base + size; va += KM_PAGE_SIZE)
-                (void)user_space_unmap_page(va);
-        }
-        if (base + size > old_next)
-            user_process_set_map_next(base + size);
-        return base;
-    }
-    if ((flags & MAP_FIXED) != 0U) {
-        for (uint64_t va = base; va < base + size; va += KM_PAGE_SIZE) {
-            if (user_space_paddr(va) != 0U)
-                (void)user_space_unmap_page(va);
-        }
-    }
-    for (uint64_t page = 0U; page < size; page += KM_PAGE_SIZE) {
-        uint64_t va = base + page;
-        uint64_t pa;
-        uint8_t *dst;
-
-        pa = user_space_alloc_map_page(va, write, true);
-        if (pa == 0U) {
-            for (uint64_t undo = base; undo < va; undo += KM_PAGE_SIZE)
-                (void)user_space_unmap_page(undo);
-            if ((flags & MAP_FIXED) == 0U)
-                user_process_set_map_next(old_next);
-            return (uint64_t)(int64_t)-ENOMEM;
-        }
-        if (file_data == NULL)
-            continue;
-        dst = (uint8_t *)(uintptr_t)km_host_phys_to_virt(pa);
-        if (offset + page < file_size) {
-            uint64_t copy = file_size - (offset + page);
+            if (offset + page >= file_size)
+                break;
+            copy = file_size - (offset + page);
             if (copy > KM_PAGE_SIZE)
                 copy = KM_PAGE_SIZE;
-            for (uint64_t i = 0U; i < copy; i++)
-                dst[i] = file_data[offset + page + i];
+            copy_status = kproc_space_write_user(&process->space, base + page,
+                                                 file_data + offset + page,
+                                                 (size_t)copy);
+            if (copy_status != KPROC_OK) {
+                (void)kproc_process_munmap(process, base, size);
+                return (uint64_t)(int64_t)-EFAULT;
+            }
         }
     }
-    if (base + size > old_next)
-        user_process_set_map_next(base + size);
     return base;
 }
 
 uint64_t user_memory_munmap(uint64_t addr, uint64_t len)
 {
-    uint64_t base;
-    uint64_t end;
+    struct kproc_process *process = current_process();
 
-    if (len == 0U)
-        return (uint64_t)(int64_t)-EINVAL;
-    if (len > ~(uint64_t)0 - addr)
-        return (uint64_t)(int64_t)-EINVAL;
-    base = addr & ~(KM_PAGE_SIZE - 1U);
-    end = align_up_page(addr + len);
-    if (end == 0U)
-        return (uint64_t)(int64_t)-EINVAL;
-    for (uint64_t va = base; va < end; va += KM_PAGE_SIZE)
-        (void)user_space_unmap_page(va);
-    if (end >= user_process_map_next()) {
-        uint64_t next = base;
-
-        while (next > USER_MAP_BASE &&
-               user_space_paddr(next - KM_PAGE_SIZE) == 0U)
-            next -= KM_PAGE_SIZE;
-        user_process_set_map_next(next);
-    }
-    return 0U;
+    if (process == NULL)
+        return (uint64_t)(int64_t)-ENOMEM;
+    return (uint64_t)(int64_t)memory_status(
+        kproc_process_munmap(process, addr, len));
 }
 
 uint64_t user_memory_mprotect(uint64_t addr, uint64_t len, int prot)
 {
-    uint64_t size;
-    uint64_t end;
-    uint64_t stack_bottom = USER_STACK_TOP -
-                            (uint64_t)USER_STACK_PAGES * KM_PAGE_SIZE;
+    struct kproc_process *process = current_process();
 
-    if ((addr & (KM_PAGE_SIZE - 1U)) != 0U)
-        return (uint64_t)(int64_t)-EINVAL;
-    if (len == 0U)
-        return 0U;
-    if (len > ~(uint64_t)0 - addr)
-        return (uint64_t)(int64_t)-EINVAL;
-    size = align_up_page(len);
-    if (size == 0U)
+    if (process == NULL)
         return (uint64_t)(int64_t)-ENOMEM;
-    end = addr + size;
-    if (end < addr || addr < KM_PAGE_SIZE || end > stack_bottom)
-        return (uint64_t)(int64_t)-ENOMEM;
-
-    if ((prot & (PROT_READ | PROT_WRITE | PROT_EXEC)) == 0) {
-        for (uint64_t va = addr; va < end; va += KM_PAGE_SIZE)
-            (void)user_space_unmap_page(va);
-        return 0U;
-    }
-    for (uint64_t va = addr; va < end; va += KM_PAGE_SIZE) {
-        bool write = (prot & PROT_WRITE) != 0;
-        bool read = (prot & (PROT_READ | PROT_WRITE | PROT_EXEC)) != 0;
-
-        if (user_space_paddr(va) == 0U) {
-            if (user_space_alloc_map_page(va, write, true) == 0U)
-                return (uint64_t)(int64_t)-ENOMEM;
-        }
-        if (!user_space_reprotect_page(va, read, write, true))
-            return (uint64_t)(int64_t)-ENOMEM;
-    }
-    return 0U;
+    return (uint64_t)(int64_t)memory_status(
+        kproc_process_mprotect(process, addr, len, (uint32_t)prot));
 }
 
 uint64_t user_memory_mremap(uint64_t old_addr, uint64_t old_size,
@@ -275,7 +211,7 @@ uint64_t user_memory_mremap(uint64_t old_addr, uint64_t old_size,
 
         for (uint64_t va = old_addr + old_sz; va < old_addr + new_sz;
              va += KM_PAGE_SIZE) {
-            if (user_space_paddr(va) != 0U) {
+            if (user_vm_current_paddr(va) != 0U) {
                 tail_free = false;
                 break;
             }
@@ -316,8 +252,8 @@ uint64_t user_memory_mremap(uint64_t old_addr, uint64_t old_size,
     }
     copy_sz = old_sz < new_sz ? old_sz : new_sz;
     for (uint64_t off = 0U; off < copy_sz; off += KM_PAGE_SIZE) {
-        uint64_t opa = user_space_paddr(old_addr + off);
-        uint64_t npa = user_space_paddr(target + off);
+        uint64_t opa = user_vm_current_paddr(old_addr + off);
+        uint64_t npa = user_vm_current_paddr(target + off);
 
         if (opa == 0U || npa == 0U)
             continue;

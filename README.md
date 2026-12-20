@@ -1,14 +1,14 @@
 # mykernel
 
-这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks`）逐步实现的测试 kernel。目前可以做到：
+这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc`）逐步实现的测试 kernel。目前可以做到：
 
 - 从 Multiboot1 启动到高半区 x86_64 内核；
 - 启动 4 个 CPU 并运行 `kt` 调度器；
 - 初始化 PMM 和 slab，并提供 `kmalloc`/`kfree`；
-- 建立用户页表，进入 ring3，运行 ELF64 用户程序；
+- 由 `kproc` 建立用户进程地址空间、装载 ELF64、构造 Linux 初始栈并进入 ring3；
 - 通过 `ks` 分发 Linux syscall；
 - 提供只读 ramfs；
-- 通过 `kt task_ext` 管理用户任务，支持 `fork`/`wait` 和 `ks execve`；
+- 由 `kproc_process` + `kt task_ext` 管理用户任务，支持 `fork`/`execve`/`wait`/`exit`；
 - 启动可交互 BusyBox shell；嵌入的 83 个 applet 都暴露在 `/bin/` 下。
 
 目标不是替代 Linux，而是展示一套逐步搭建的、可运行真实用户态程序的极简内核：
@@ -18,9 +18,10 @@ boot
   -> high-half kernel
   -> 4 CPUs online
   -> PMM / slab
+  -> kproc process / address space / ELF / Linux initial stack
   -> ring3 + SYSCALL
   -> ks Linux syscall dispatcher
-  -> ELF64 loader
+  -> kproc fork/exec/wait + kt tasks
   -> minimal ramfs
   -> interactive busybox shell
 ```
@@ -79,20 +80,16 @@ kb: platform=qemu-q35 cpu_count=0x0000000000000004 memory_regions=0x000000000000
 kb: bootloader=qemu
 kb: handoff -> kb_payload_entry
 mykernel: kb boot ok
-elf: embedded test image bytes=0x00000000000012e0
+elf: embedded test image bytes=0x0000000000003fc8
 memory: km 0.3.0
-memory: usable ranges=1 managed pages=65247 free pages=64692 reserved pages=555
+memory: usable ranges=1 managed pages=65247 free pages=64647 reserved pages=600
 memory: allocated page=0x0000000000100000
-memory: free pages after test=64692
+memory: free pages after test=64647
 memory: slab/kmalloc ready
 mykernel: memory init complete
-user: kernel high mapping kept supervisor
-user: LAPIC low window kept supervisor
-user: stack mapped at 0x000000007ffe0000
-user: page-table root ready
-elf: loaded entry=0x00000000004039ab rsp=0x000000007ffefe60
 tss: BSP TSS loaded, TR=0x0000000000000030
 ks: minimal host ops registered
+syscall: MSRs configured
 kt: time source=pit highres=0x0000000000000001 oneshot=0x0000000000000000
 smp: cpu ready=0x0000000000000001
 smp: cpu ready=0x0000000000000002
@@ -103,8 +100,6 @@ kt: controller enqueued
 kt: workers joined, cpu mask=0x000000000000000f
 kt: kt demo complete
 kt: entering embedded user ELF
-syscall: MSRs configured
-/bin/sh: can't access tty; job control turned off
 ~ # ls
 bin  dev  etc  hello  mnt
 ~ # pwd
@@ -125,17 +120,20 @@ ks: user exit status=0x0000000000000000
 - BSP TSS、ring3 入口、trap/exception 分发。
 - `SYSCALL` 入口，使用 `iretq` 返回用户态。
 - `ks` Linux syscall 分发，以及用户指针 copy/check。
-- ELF64 `ET_EXEC` loader、Linux 风格初始栈（argc/argv/envp/auxv）。
+- `kproc` 提供 ELF64 `ET_EXEC` 装载、Linux 风格初始栈（argc/argv/envp/auxv）、
+  `brk`/匿名 `mmap`/`mprotect`、进程对象和 `fork`/`exec`/`wait`/`exit`。
 - 只读 ramfs：`/`、`/bin`、`/dev`、`/etc`、`/hello`、`/mnt` 等；
   `/etc/passwd`、`/etc/group` 提供 root 用户信息。
 - BusyBox 1.37.0 静态镜像，使用 standalone shell；内嵌 83 个 applet，
   全部以 `/bin/<applet>` 形式暴露。
-- 用户任务通过 `kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）挂接；任务切换时同步
-  用户页表、TSS 内核栈和 FS base。
-- `fork`/`wait` 使用真实 `kt` 任务和 `kt_task_handle` 回收，不再使用同步子进程。
-- 通过 `ks` 的 `exec_current` 宿主操作支持 `execve`，可从 shell 执行
-  `/bin` 下的所有 BusyBox applet。
+- 用户进程通过 `kproc_process` 管理，`kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）
+  只负责调度绑定；任务切换时同步用户页表、TSS 内核栈、FS base 和 fd 表。
+- `fork`/`exec`/`wait` 经 `kproc` 与 `ks` host ops 实现；`kproc` 负责地址空间克隆、
+  ELF/初始栈重建和 `kt` 任务回收。
+- 通过 `ks` 的 `exec_current` 宿主操作和 `kproc_process_exec()` 支持 `execve`，
+  可从 shell 执行 `/bin` 下的所有 BusyBox applet。
 - 交互式命令：`ls`、`cat`、`grep`、`sed`、`awk`、`seq`、`wc`、`whoami`、`vi`、`exit` 等。
+- BSP 已启用 `EFER.NXE`，用户页权限来自 `kproc` 的 ELF/栈/内存策略。
 
 ## 目录结构
 
@@ -146,22 +144,22 @@ src/core/                   内存、串口、backtrace 等核心服务
 src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
 src/fs/                     ramfs 实现
 src/host/                   kb/km/kt/ks host ports 和注册
-src/user/                   用户进程、地址空间、ELF 加载和用户模式
+src/user/                   kproc host port、Linux ABI host state 和用户模式入口
 targets/                    KPM target 构建图
 linker/                     x86_64 内核链接脚本
 user_test/                  嵌入式测试 ELF 的小程序
 assets/busybox-x86_64       静态 x86_64 BusyBox 镜像
 third_party/busybox/        BusyBox 源码与构建配置
-.kpm/vendor/                KPM 生成的 k* 单头文件（已 vendored）
+.kpm/vendor/                KPM 生成的 k* 单头文件（已 vendored，含 kproc）
 ```
 
 ## 已知限制
 
 - 当前实现是教学/演示性质，不是生产内核。
-- 用户任务目前只支持 CPU0；`CLONE_VM` 线程和跨 CPU 用户任务尚未实现。
+- 用户任务目前只支持 CPU0（BSP 启用 `EFER.NXE`）；`CLONE_VM` 线程和跨 CPU 用户任务尚未实现。
 - 后台任务和作业控制尚未实现；前台 `fork`/`exec`、管道和多子进程 `wait` 可用。
-- `execve` 目前从 ramfs 加载嵌入的 BusyBox/usertest 镜像（`/proc/self/exe` 和
-  `/bin/*` 路径），还不支持任意 ELF。
+- `execve` 目前从 ramfs 加载嵌入的 BusyBox 镜像（`/proc/self/exe` 和 `/bin/*`
+  路径），还不支持任意 ELF。
 - rootfs 是只读虚拟 ramfs；文件创建和写入尚未实现，`chdir`/`getcwd` 已有最小实现。
   `vi` 可以交互查看/编辑内存缓冲区，但 `:w`/`:wq` 会因只读 rootfs 返回 EROFS。
 - `/proc` 尚未实现，`ps`、`free` 等依赖 `/proc` 的 applet 会报告缺失；
@@ -171,13 +169,12 @@ third_party/busybox/        BusyBox 源码与构建配置
 - `TIOCGPGRP`、`getpgrp`、`setpgid` 等作业控制接口未实现，因此交互 shell 启动时会
   显示 `can't access tty; job control turned off`，但命令可以正常运行。
 - 还没有可写文件系统、网络、块设备和通用驱动框架。
-- 当前所有用户页都可执行；`EFER.NXE` 尚未启用。
 
 ## 第三方组件
 
 - BusyBox 1.37.0：GPLv2；见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks` 生成头：请查看各自上游仓库的
-  许可证和源码。
+- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc` 生成头：请查看各自
+  上游仓库的许可证和源码。
 
 ## License
 
@@ -191,3 +188,4 @@ third_party/busybox/        BusyBox 源码与构建配置
 - [km](https://github.com/kstar-labs/km)
 - [kt](https://github.com/kstar-labs/kt)
 - [ks](https://github.com/kstar-labs/ks)
+- [kproc](https://github.com/kstar-labs/kproc)

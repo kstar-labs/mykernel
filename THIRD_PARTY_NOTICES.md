@@ -10,7 +10,7 @@
 ## KPM package artifacts
 
 `.kpm/vendor/` contains generated single-header artifacts from the
-`kb`, `ktypes`, `km`, `kt` and `ks` projects.  See their upstream repositories
+`kb`, `ktypes`, `km`, `kt`, `ks` and `kproc` projects.  See their upstream repositories
 for source and license details:
 
 - https://github.com/kstar-labs/kb
@@ -18,3 +18,4 @@ for source and license details:
 - https://github.com/kstar-labs/km
 - https://github.com/kstar-labs/kt
 - https://github.com/kstar-labs/ks
+- https://github.com/kstar-labs/kproc

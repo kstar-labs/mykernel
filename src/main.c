@@ -5,10 +5,8 @@ extern char user_elf_end[];
 #include "memory.h"
 #include "cpu.h"
 #include "ks_port.h"
-#include "user_loader.h"
 #include "kt_demo.h"
 #include "tss.h"
-#include "user_space.h"
 
 /* Keep file-backed .data non-empty for QEMU's Multiboot loader. */
 static volatile uint32_t g_data_marker = 0x48454C4CU;
@@ -31,8 +29,6 @@ void kb_payload_entry(const struct kb_boot_info *boot)
     kb_debug_puts("\n");
     memory_init(boot);
     kb_debug_puts("mykernel: memory init complete\n");
-    user_space_init();
-    user_loader_init();
     tss_init();
     tss_set_rsp0((uintptr_t)kb_x86_64_boot_stack_top);
     ks_port_init();

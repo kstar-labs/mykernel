@@ -9,7 +9,7 @@ struct ks_host_signal_state;
 
 #define USER_CWD_MAX 128U
 
-/* One-time per-CPU user-mode setup after the IDT/task subsystem is ready. */
+/* Initialize the kproc process table and user-process subsystem. */
 void user_process_init(void);
 
 /* Create the initial user task and block until it exits. */
@@ -51,10 +51,6 @@ uint64_t user_process_current_fs_base(void);
 int user_process_set_fs_base(uint64_t base);
 const char *user_process_current_cwd(void);
 int user_process_chdir(const char *path);
-uint64_t user_process_brk_current(void);
-void user_process_set_brk_current(uint64_t value);
-uint64_t user_process_map_next(void);
-void user_process_set_map_next(uint64_t value);
 int user_process_futex_wait(uint64_t uaddr, uint32_t expected,
                             uint64_t deadline_ns);
 int user_process_futex_wake(uint64_t uaddr, int count);
@@ -63,7 +59,7 @@ int user_process_futex_wake(uint64_t uaddr, int count);
 void user_process_exit(int status);
 void user_process_exit_signal(int sig);
 
-/* ks host ops: fork a real kt user task and wait for one child. */
+/* ks host ops: forward fork/exec/wait to kproc and kt. */
 int user_process_clone_current(uint64_t flags, uint64_t child_stack,
                                uint64_t parent_tidptr, uint64_t tls,
                                uint64_t child_tidptr, void *frame);
