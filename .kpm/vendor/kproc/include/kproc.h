@@ -598,7 +598,7 @@ struct kproc_process {
     const void *image;
     uint64_t image_size;
 
-    /* 宿主私有状态（例如 fd 表）与任务后端状态；signal/policy 由 kproc 持有。 */
+    /* 宿主私有状态与任务后端状态；signal/policy/fd 表由 kproc 持有。 */
     void *host;
     void *task_state;
 
@@ -624,7 +624,8 @@ uint32_t kproc_process_count(void);
 /* 启动一个已初始化 entry/rsp/host 状态的进程任务。 */
 enum kproc_status kproc_process_start(struct kproc_process *process);
 
-/* fork/clone 当前进程；child_stack/tls/tid 指针等通过 host_fork 解释。 */
+/* fork/clone 当前进程；frame 和宿主私有状态由 host_fork/task_start 解释，
+ * Linux clone 参数由 kproc_process_clone_current 校验。 */
 enum kproc_status kproc_process_fork(const struct kproc_fork_args *args,
                                      uint32_t *out_pid);
 
@@ -635,7 +636,7 @@ enum kproc_status kproc_process_exec(const struct kproc_exec_args *args);
 enum kproc_status kproc_process_wait(int pid, int options,
                                      struct kproc_wait_result *out);
 
-/* 当前任务退出；host_exit 先清理宿主状态，之后调用 task_exit。 */
+/* 当前任务退出；host_exit 先清理宿主状态，kproc 再清理 fd/signal/ctid，最后调用 task_exit。 */
 void kproc_process_exit(int status);
 void kproc_process_exit_signal(int signal);
 

@@ -94,7 +94,7 @@ license = "MIT"
 contract = "kproc-host-1"
 repository = "https://github.com/kstar-labs/kproc"
 source = "path:/home/ajax/Desktop/Project/Kernel/kproc"
-source_commit = "87201401b2a905777665d5e4e00e66179e5f5393"
+source_commit = "4c4688bf00eca15104daf2d20dbb3734576d8660"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.4.0"
@@ -153,8 +153,8 @@ size = 293030
 [[artifact]]
 package = "kproc"
 path = "include/kproc.h"
-sha256 = "0fa0c68d9f5ce1df93322d50be8f98d8ed60f7dfd079e3055425d8f877e46d18"
-size = 113262
+sha256 = "f85875cab1f1e6a0f2bddb192fd3763df2b64153cd8f53fd3cab3fd59c958366"
+size = 113351
 
 [[dependency]]
 package = "kb"
