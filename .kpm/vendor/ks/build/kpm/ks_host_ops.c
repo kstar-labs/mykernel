@@ -64,8 +64,71 @@ static const struct ks_host_task_ops ks_host_task_ops_table = {
     .signal_saved_mask_set = ks_host_task_signal_saved_mask_set,
 };
 
+static const struct ks_host_file_ops ks_host_file_ops_table = {
+    .openat = ks_host_file_openat,
+    .close = ks_host_file_close,
+    .read = ks_host_file_read,
+    .write = ks_host_file_write,
+    .lseek = ks_host_file_lseek,
+    .fstat = ks_host_file_fstat,
+    .newfstatat = ks_host_file_newfstatat,
+    .getcwd = ks_host_file_getcwd,
+    .chdir = ks_host_file_chdir,
+    .faccessat = ks_host_file_faccessat,
+    .unlinkat = ks_host_file_unlinkat,
+    .mkdirat = ks_host_file_mkdirat,
+    .renameat2 = ks_host_file_renameat2,
+    .ftruncate = ks_host_file_ftruncate,
+    .fsync = ks_host_file_fsync,
+    .fdatasync = ks_host_file_fdatasync,
+    .dup = ks_host_file_dup,
+    .dup3 = ks_host_file_dup3,
+    .fcntl = ks_host_file_fcntl,
+    .getdents64 = ks_host_file_getdents64,
+    .eventfd2 = ks_host_file_eventfd2,
+    .ioctl = ks_host_file_ioctl,
+    .epoll_create1 = ks_host_file_epoll_create1,
+    .epoll_ctl = ks_host_file_epoll_ctl,
+    .epoll_pwait = ks_host_file_epoll_pwait,
+    .pipe2 = ks_host_file_pipe2,
+    .poll = ks_host_file_poll,
+    .readlinkat = ks_host_file_readlinkat,
+    .mknodat = ks_host_file_mknodat,
+    .chmodat = ks_host_file_chmodat,
+    .fchmod = ks_host_file_fchmod,
+    .chownat = ks_host_file_chownat,
+    .fchown = ks_host_file_fchown,
+    .utimensat = ks_host_file_utimensat,
+    .statfs = ks_host_file_statfs,
+    .fstatfs = ks_host_file_fstatfs,
+    .linkat = ks_host_file_linkat,
+    .symlinkat = ks_host_file_symlinkat,
+    .mount = ks_host_file_mount,
+    .umount2 = ks_host_file_umount2,
+};
+
+static const struct ks_host_system_ops ks_host_system_ops_table = {
+    .monotonic_ns = ks_host_system_monotonic_ns,
+    .uptime_ms = ks_host_system_uptime_ms,
+    .delay_ms = ks_host_system_delay_ms,
+    .current_cpu = ks_host_system_current_cpu,
+    .cpu_count = ks_host_system_cpu_count,
+    .syscall_latency = ks_host_system_syscall_latency,
+    .reboot = ks_host_system_reboot,
+    .shutdown = ks_host_system_shutdown,
+};
+
+static const struct ks_host_log_ops ks_host_log_ops_table = {
+    .vprintf = ks_host_log_vprintf,
+    .vformat = ks_host_log_vformat,
+    .write = ks_host_log_write,
+};
+
 void ks_host_ops_register(void)
 {
     ks_set_memory_ops(&ks_host_memory_ops_table);
     ks_set_task_ops(&ks_host_task_ops_table);
+    ks_set_file_ops(&ks_host_file_ops_table);
+    ks_set_system_ops(&ks_host_system_ops_table);
+    ks_set_log_ops(&ks_host_log_ops_table);
 }

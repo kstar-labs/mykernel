@@ -30,4 +30,4 @@ source = "git:https://github.com/kstar-labs/kproc#16fd4fc2eda8671d38ed2509fa42c6
 
 [[package]]
 name = "ks"
-source = "git:https://github.com/kstar-labs/ks#f510b27f38f08aaa00d8caab9453049a1630baa5"
+source = "git:https://github.com/kstar-labs/ks#ccfe1e195c1b7cc2d349d53cd6b1b42135613a9a"

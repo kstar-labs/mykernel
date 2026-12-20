@@ -16,6 +16,24 @@ struct = "ks_host_task_ops"
 variable = "ks_host_task_ops_table"
 setter = "ks_set_task_ops"
 
+[[group]]
+name = "file"
+struct = "ks_host_file_ops"
+variable = "ks_host_file_ops_table"
+setter = "ks_set_file_ops"
+
+[[group]]
+name = "system"
+struct = "ks_host_system_ops"
+variable = "ks_host_system_ops_table"
+setter = "ks_set_system_ops"
+
+[[group]]
+name = "log"
+struct = "ks_host_log_ops"
+variable = "ks_host_log_ops_table"
+setter = "ks_set_log_ops"
+
 [[field]]
 group = "memory"
 name = "copy_from_user"
@@ -345,3 +363,309 @@ group = "task"
 name = "signal_saved_mask_set"
 symbol = "ks_host_task_signal_saved_mask_set"
 required = false
+
+[[field]]
+group = "file"
+name = "openat"
+symbol = "ks_host_file_openat"
+required = true
+
+[[field]]
+group = "file"
+name = "close"
+symbol = "ks_host_file_close"
+required = true
+
+[[field]]
+group = "file"
+name = "read"
+symbol = "ks_host_file_read"
+required = true
+
+[[field]]
+group = "file"
+name = "write"
+symbol = "ks_host_file_write"
+required = true
+
+[[field]]
+group = "file"
+name = "lseek"
+symbol = "ks_host_file_lseek"
+required = true
+
+[[field]]
+group = "file"
+name = "fstat"
+symbol = "ks_host_file_fstat"
+required = true
+
+[[field]]
+group = "file"
+name = "newfstatat"
+symbol = "ks_host_file_newfstatat"
+required = true
+
+[[field]]
+group = "file"
+name = "getcwd"
+symbol = "ks_host_file_getcwd"
+required = true
+
+[[field]]
+group = "file"
+name = "chdir"
+symbol = "ks_host_file_chdir"
+required = true
+
+[[field]]
+group = "file"
+name = "faccessat"
+symbol = "ks_host_file_faccessat"
+required = true
+
+[[field]]
+group = "file"
+name = "unlinkat"
+symbol = "ks_host_file_unlinkat"
+required = true
+
+[[field]]
+group = "file"
+name = "mkdirat"
+symbol = "ks_host_file_mkdirat"
+required = true
+
+[[field]]
+group = "file"
+name = "renameat2"
+symbol = "ks_host_file_renameat2"
+required = true
+
+[[field]]
+group = "file"
+name = "ftruncate"
+symbol = "ks_host_file_ftruncate"
+required = true
+
+[[field]]
+group = "file"
+name = "fsync"
+symbol = "ks_host_file_fsync"
+required = true
+
+[[field]]
+group = "file"
+name = "fdatasync"
+symbol = "ks_host_file_fdatasync"
+required = true
+
+[[field]]
+group = "file"
+name = "dup"
+symbol = "ks_host_file_dup"
+required = true
+
+[[field]]
+group = "file"
+name = "dup3"
+symbol = "ks_host_file_dup3"
+required = true
+
+[[field]]
+group = "file"
+name = "fcntl"
+symbol = "ks_host_file_fcntl"
+required = true
+
+[[field]]
+group = "file"
+name = "getdents64"
+symbol = "ks_host_file_getdents64"
+required = true
+
+[[field]]
+group = "file"
+name = "eventfd2"
+symbol = "ks_host_file_eventfd2"
+required = true
+
+[[field]]
+group = "file"
+name = "ioctl"
+symbol = "ks_host_file_ioctl"
+required = true
+
+[[field]]
+group = "file"
+name = "epoll_create1"
+symbol = "ks_host_file_epoll_create1"
+required = true
+
+[[field]]
+group = "file"
+name = "epoll_ctl"
+symbol = "ks_host_file_epoll_ctl"
+required = true
+
+[[field]]
+group = "file"
+name = "epoll_pwait"
+symbol = "ks_host_file_epoll_pwait"
+required = true
+
+[[field]]
+group = "file"
+name = "pipe2"
+symbol = "ks_host_file_pipe2"
+required = true
+
+[[field]]
+group = "file"
+name = "poll"
+symbol = "ks_host_file_poll"
+required = true
+
+[[field]]
+group = "file"
+name = "readlinkat"
+symbol = "ks_host_file_readlinkat"
+required = true
+
+[[field]]
+group = "file"
+name = "mknodat"
+symbol = "ks_host_file_mknodat"
+required = true
+
+[[field]]
+group = "file"
+name = "chmodat"
+symbol = "ks_host_file_chmodat"
+required = true
+
+[[field]]
+group = "file"
+name = "fchmod"
+symbol = "ks_host_file_fchmod"
+required = true
+
+[[field]]
+group = "file"
+name = "chownat"
+symbol = "ks_host_file_chownat"
+required = true
+
+[[field]]
+group = "file"
+name = "fchown"
+symbol = "ks_host_file_fchown"
+required = true
+
+[[field]]
+group = "file"
+name = "utimensat"
+symbol = "ks_host_file_utimensat"
+required = true
+
+[[field]]
+group = "file"
+name = "statfs"
+symbol = "ks_host_file_statfs"
+required = true
+
+[[field]]
+group = "file"
+name = "fstatfs"
+symbol = "ks_host_file_fstatfs"
+required = true
+
+[[field]]
+group = "file"
+name = "linkat"
+symbol = "ks_host_file_linkat"
+required = true
+
+[[field]]
+group = "file"
+name = "symlinkat"
+symbol = "ks_host_file_symlinkat"
+required = true
+
+[[field]]
+group = "file"
+name = "mount"
+symbol = "ks_host_file_mount"
+required = true
+
+[[field]]
+group = "file"
+name = "umount2"
+symbol = "ks_host_file_umount2"
+required = true
+
+[[field]]
+group = "system"
+name = "monotonic_ns"
+symbol = "ks_host_system_monotonic_ns"
+required = true
+
+[[field]]
+group = "system"
+name = "uptime_ms"
+symbol = "ks_host_system_uptime_ms"
+required = true
+
+[[field]]
+group = "system"
+name = "delay_ms"
+symbol = "ks_host_system_delay_ms"
+required = true
+
+[[field]]
+group = "system"
+name = "current_cpu"
+symbol = "ks_host_system_current_cpu"
+required = true
+
+[[field]]
+group = "system"
+name = "cpu_count"
+symbol = "ks_host_system_cpu_count"
+required = true
+
+[[field]]
+group = "system"
+name = "syscall_latency"
+symbol = "ks_host_system_syscall_latency"
+required = false
+
+[[field]]
+group = "system"
+name = "reboot"
+symbol = "ks_host_system_reboot"
+required = true
+
+[[field]]
+group = "system"
+name = "shutdown"
+symbol = "ks_host_system_shutdown"
+required = true
+
+[[field]]
+group = "log"
+name = "vprintf"
+symbol = "ks_host_log_vprintf"
+required = false
+
+[[field]]
+group = "log"
+name = "vformat"
+symbol = "ks_host_log_vformat"
+required = false
+
+[[field]]
+group = "log"
+name = "write"
+symbol = "ks_host_log_write"
+required = true

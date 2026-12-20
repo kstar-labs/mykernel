@@ -19,8 +19,9 @@ or the defaults, then run `kpm sync --update`.
 
 ## Current generated contract
 
-The experiment currently generates two tables: `ks_host_memory_ops` and
-`ks_host_task_ops`. The generated function is `ks_host_ops_register()`.
+The experiment currently generates five tables: `ks_host_memory_ops`,
+`ks_host_task_ops`, `ks_host_file_ops`, `ks_host_system_ops`, and
+`ks_host_log_ops`. The generated function is `ks_host_ops_register()`.
 
 Required memory symbols:
 
@@ -41,9 +42,15 @@ Required task symbols:
 - `ks_host_task_current_cpu_times`
 - `ks_host_task_exec_current`
 
-All other memory/task fields have weak kproc defaults in `kpm/ks_host_defaults.c`.
-The host may override any of them by defining a strong function with the same
-fixed name.
+All 40 file fields are required. Required system fields are `monotonic_ns`,
+`uptime_ms`, `delay_ms`, `current_cpu`, `cpu_count`, `reboot`, and `shutdown`;
+`syscall_latency` is optional. The log fields `vprintf` and `vformat` are optional;
+`write` is required.
+
+Optional fields have weak defaults in `kpm/ks_host_defaults.c`. Memory/task
+optional fields default to kproc; the optional system/log fields have no-op or
+error-returning weak stubs. The host may override any of them by defining a
+strong function with the same fixed name.
 
 ## Rules
 
@@ -57,8 +64,9 @@ fixed name.
    `ks` syscall can run.
 5. If a required symbol is missing, the generated table must fail at link time
    with an undefined reference. Do not add a weak stub for a required op.
-6. file/system/log host ops are still manually registered; do not move them into
-   this contract without extending the contract and tests.
+6. file/system/log ops are generated too. File ops are all required in the current
+   experiment; if you add an optional file default, put it in the package defaults
+   and update this skill.
 
 ## Semantic checks
 
@@ -70,9 +78,13 @@ fixed name.
   image/frame on success.
 - `current_cpu_times` may be called from syscall context; fill both outputs when
   non-NULL.
-- The optional kproc defaults are only defaults. If overriding one, preserve the
-  documented kproc/ks semantics, especially for signals/futex, task policy, TLS,
-  `clone`, `wait`, and `exec`.
+- The optional memory/task defaults are only defaults. If overriding one, preserve
+  the documented kproc/ks semantics, especially for signals/futex, task policy,
+  TLS, `clone`, `wait`, and `exec`.
+- File ops must preserve the documented fd/path, permission, buffer, and errno
+  semantics; they are currently direct ramfs adapters in mykernel.
+- `ks_host_log_write` must be safe in syscall/log context; the optional log
+  formatting hooks may be left to their weak defaults.
 
 ## Verification
 
