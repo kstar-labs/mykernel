@@ -17,6 +17,5 @@ bool user_vm_write_user(void *dst, const void *src, size_t len);
 bool user_vm_range_accessible(const void *ptr, size_t len);
 int user_vm_copy_string_from_user(const char *src, char *dst, int maxlen);
 int user_vm_copy_string_to_user(const char *src, char *dst, int maxlen);
-uint64_t user_vm_current_paddr(uint64_t va);
 
 #endif /* MYKERNEL_USER_VM_H */

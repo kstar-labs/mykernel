@@ -22,12 +22,12 @@ source = "git:https://github.com/kstar-labs/km#9ced627bf1b252bd2005647fa2b923f65
 name = "kt"
 source = "git:https://github.com/kstar-labs/kt#190ab884cc64bed59c8cf343ff5c54343cf8cdfc"
 
+# Local ks/kproc while these libraries are not yet published from this tree.
+# Switch to git:https://github.com/kstar-labs/<name>#<commit> after pushing.
 [[package]]
 name = "ks"
-source = "git:https://github.com/kstar-labs/ks#d068c1ad09aff94ad5a2ca89281389688a9d8ce4"
+source = "path:/home/ajax/Desktop/Project/Kernel/ks-lab"
 
-# Local kproc while the library is not yet published from this tree.
-# Switch to git:https://github.com/kstar-labs/kproc#<commit> after pushing.
 [[package]]
 name = "kproc"
 source = "path:/home/ajax/Desktop/Project/Kernel/kproc"

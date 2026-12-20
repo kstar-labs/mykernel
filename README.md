@@ -6,8 +6,9 @@
 - 启动 4 个 CPU 并运行 `kt` 调度器；
 - 初始化 PMM 和 slab，并提供 `kmalloc`/`kfree`；
 - 由 `kproc` 建立用户进程地址空间、装载 ELF64、构造 Linux 初始栈并进入 ring3；
+- `kproc` 持有 Linux 每进程状态（signal/futex/task policy/credentials/process groups）、fd 表、文件对象引用和用户区 mmap/mremap；
 - 通过 `ks` 分发 Linux syscall；
-- 提供只读 ramfs；
+- 提供只读 ramfs（作为 host 文件对象和业务实现）；
 - 由 `kproc_process` + `kt task_ext` 管理用户任务，支持 `fork`/`execve`/`wait`/`exit`；
 - 启动可交互 BusyBox shell；嵌入的 83 个 applet 都暴露在 `/bin/` 下。
 
@@ -19,6 +20,7 @@ boot
   -> 4 CPUs online
   -> PMM / slab
   -> kproc process / address space / ELF / Linux initial stack
+  -> kproc Linux state + fd table + file mmap/mremap
   -> ring3 + SYSCALL
   -> ks Linux syscall dispatcher
   -> kproc fork/exec/wait + kt tasks
@@ -82,9 +84,9 @@ kb: handoff -> kb_payload_entry
 mykernel: kb boot ok
 elf: embedded test image bytes=0x0000000000003fc8
 memory: km 0.3.0
-memory: usable ranges=1 managed pages=65247 free pages=64647 reserved pages=600
+memory: usable ranges=1 managed pages=65247 free pages=64645 reserved pages=602
 memory: allocated page=0x0000000000100000
-memory: free pages after test=64647
+memory: free pages after test=64645
 memory: slab/kmalloc ready
 mykernel: memory init complete
 tss: BSP TSS loaded, TR=0x0000000000000030
@@ -121,17 +123,23 @@ ks: user exit status=0x0000000000000000
 - `SYSCALL` 入口，使用 `iretq` 返回用户态。
 - `ks` Linux syscall 分发，以及用户指针 copy/check。
 - `kproc` 提供 ELF64 `ET_EXEC` 装载、Linux 风格初始栈（argc/argv/envp/auxv）、
-  `brk`/匿名 `mmap`/`mprotect`、进程对象和 `fork`/`exec`/`wait`/`exit`。
+  `brk`/匿名及文件 `mmap`/`mprotect`/`mremap`、Linux 每进程状态、fd 表、进程对象
+  和 `fork`/`exec`/`wait`/`exit`。
 - 只读 ramfs：`/`、`/bin`、`/dev`、`/etc`、`/hello`、`/mnt` 等；
   `/etc/passwd`、`/etc/group` 提供 root 用户信息。
 - BusyBox 1.37.0 静态镜像，使用 standalone shell；内嵌 83 个 applet，
   全部以 `/bin/<applet>` 形式暴露。
 - 用户进程通过 `kproc_process` 管理，`kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）
-  只负责调度绑定；任务切换时同步用户页表、TSS 内核栈、FS base 和 fd 表。
+  只负责调度绑定；任务切换时同步用户页表、TSS 内核栈和 FS base。signal、futex、
+  task policy、credentials、process groups、fd 表和 clear_child_tid 都由 `kproc`
+  持有。
 - `fork`/`exec`/`wait` 经 `kproc` 与 `ks` host ops 实现；`kproc` 负责地址空间克隆、
-  ELF/初始栈重建和 `kt` 任务回收。
+  fd 表复制、ELF/初始栈重建和 `kt` 任务回收。ramfs 只提供文件对象和文件业务，
+  文件对象引用由 `kproc_file` 管理。
 - 通过 `ks` 的 `exec_current` 宿主操作和 `kproc_process_exec()` 支持 `execve`，
   可从 shell 执行 `/bin` 下的所有 BusyBox applet。
+- `ks` 的 host task ops 大多数直接指向 `kproc` 函数，mykernel 只剩 `exec_current`、
+  CPU 时间等少量 host glue。
 - 交互式命令：`ls`、`cat`、`grep`、`sed`、`awk`、`seq`、`wc`、`whoami`、`vi`、`exit` 等。
 - BSP 已启用 `EFER.NXE`，用户页权限来自 `kproc` 的 ELF/栈/内存策略。
 
@@ -142,9 +150,9 @@ src/main.c                  内核入口
 src/arch/                   x86_64 架构入口、IDT/trap/TSS/CPU/SMP/LAPIC
 src/core/                   内存、串口、backtrace 等核心服务
 src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
-src/fs/                     ramfs 实现
+src/fs/                     ramfs 文件对象和文件业务实现
 src/host/                   kb/km/kt/ks host ports 和注册
-src/user/                   kproc host port、Linux ABI host state 和用户模式入口
+src/user/                   kproc host port（页表/任务/镜像装载 glue）和用户模式入口
 targets/                    KPM target 构建图
 linker/                     x86_64 内核链接脚本
 user_test/                  嵌入式测试 ELF 的小程序

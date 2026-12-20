@@ -460,6 +460,38 @@ static enum kproc_status vm_write_user(void *ctx, uint64_t va,
                : KPROC_ERR_FAULT;
 }
 
+static bool vm_page_present(void *ctx, uint64_t va)
+{
+    struct km_pgtable *table = (struct km_pgtable *)ctx;
+    struct km_pgtable_walk_result walk;
+
+    if (table == NULL)
+        return false;
+    return vm_lookup(table, va, false, false, &walk);
+}
+
+static enum kproc_status vm_copy_page(void *ctx, uint64_t src_va,
+                                      uint64_t dst_va)
+{
+    struct km_pgtable *table = (struct km_pgtable *)ctx;
+    struct km_pgtable_walk_result src_walk;
+    struct km_pgtable_walk_result dst_walk;
+    const uint8_t *src;
+    uint8_t *dst;
+
+    if (table == NULL || (src_va & (KM_PAGE_SIZE - 1U)) != 0U ||
+        (dst_va & (KM_PAGE_SIZE - 1U)) != 0U)
+        return KPROC_ERR_INVALID;
+    if (!vm_lookup(table, src_va, true, false, &src_walk) ||
+        !vm_lookup(table, dst_va, true, true, &dst_walk))
+        return KPROC_ERR_FAULT;
+    src = (const uint8_t *)(uintptr_t)km_host_phys_to_virt(src_walk.leaf_pa);
+    dst = (uint8_t *)(uintptr_t)km_host_phys_to_virt(dst_walk.leaf_pa);
+    for (uint64_t i = 0U; i < KM_PAGE_SIZE; i++)
+        dst[i] = src[i];
+    return KPROC_OK;
+}
+
 static const struct kproc_space_ops g_vm_ops = {
     .create = vm_create,
     .clone = vm_clone,
@@ -470,6 +502,8 @@ static const struct kproc_space_ops g_vm_ops = {
     .copy_to_user = vm_copy_to_user,
     .copy_from_user = vm_copy_from_user,
     .write_user = vm_write_user,
+    .page_present = vm_page_present,
+    .copy_page = vm_copy_page,
 };
 
 const struct kproc_space_ops *user_vm_ops(void)
@@ -566,14 +600,4 @@ int user_vm_copy_string_to_user(const char *src, char *dst, int maxlen)
             return i + 1;
     }
     return -1;
-}
-
-uint64_t user_vm_current_paddr(uint64_t va)
-{
-    struct km_pgtable *table = user_vm_current_table();
-    struct km_pgtable_walk_result walk;
-
-    if (table == NULL || !vm_lookup(table, va, true, false, &walk))
-        return 0U;
-    return walk.leaf_pa + (va - walk.va_base);
 }

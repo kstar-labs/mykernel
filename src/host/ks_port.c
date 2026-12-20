@@ -3,6 +3,7 @@
 
 #include "ks_shim.h"
 #include "ks.h"
+#include "kproc.h"
 #include "ramfs.h"
 
 #include "delay.h"
@@ -10,59 +11,16 @@
 #include "km.h"
 #include "kb.h"
 #include "kt.h"
-#include "user_memory.h"
 #include "user_layout.h"
 #include "user_vm.h"
 #include "user_process.h"
 
-static uint32_t port_current_pid(void) { return user_process_current_pid(); }
-static uint32_t port_current_tid(void) { return user_process_current_tid(); }
-static uint32_t port_current_ppid(void) { return user_process_current_ppid(); }
-static uint32_t port_current_uid(void) { return user_process_current_uid(); }
-static uint32_t port_current_euid(void) { return user_process_current_euid(); }
-static uint32_t port_current_gid(void) { return user_process_current_gid(); }
-static uint32_t port_current_egid(void) { return user_process_current_egid(); }
-static bool port_is_user_process(void) { return user_process_current_is_user(); }
-static uint32_t port_process_count(void) { return user_process_process_count(); }
-static uint64_t port_current_fs_base(void) { return user_process_current_fs_base(); }
-static int port_set_fs_base(uint64_t base) { return user_process_set_fs_base(base); }
 static void port_cpu_times(uint64_t *utime_ns, uint64_t *stime_ns)
 {
     if (utime_ns != NULL)
         *utime_ns = 0U;
     if (stime_ns != NULL)
         *stime_ns = 0U;
-}
-
-static void port_exit_current(int status)
-{
-    user_process_exit(status);
-}
-
-static int port_yield_current(void)
-{
-    kt_sched_yield();
-    return 0;
-}
-
-static int port_sleep_until_ns(uint64_t deadline_ns)
-{
-    for (;;) {
-        uint64_t flags;
-
-        if (user_process_signal_pending_effective())
-            return -EINTR;
-        if (kt_time_now_ns() >= deadline_ns)
-            return 0;
-        flags = kt_port_irq_save();
-        kt_port_irq_enable();
-        kt_task_sleep_until_ns(deadline_ns);
-        kt_port_irq_restore(flags);
-        if (user_process_signal_pending_effective())
-            return -EINTR;
-        if (kt_time_now_ns() >= deadline_ns)
-            return 0;
-    }
 }
 
 static uint64_t port_monotonic_ns(void)
@@ -177,12 +135,12 @@ static const struct ks_host_memory_ops g_memory_ops = {
     .free_pages = port_free_pages,
     .page_size = port_page_size,
     .sigret_page = port_sigret_page,
-    .brk = user_memory_brk,
-    .sbrk = user_memory_sbrk,
-    .mmap = user_memory_mmap,
-    .munmap = user_memory_munmap,
-    .mprotect = user_memory_mprotect,
-    .mremap = user_memory_mremap,
+    .brk = kproc_process_brk_current,
+    .sbrk = kproc_process_sbrk_current,
+    .mmap = kproc_process_mmap_current,
+    .munmap = kproc_process_munmap_current,
+    .mprotect = kproc_process_mprotect_current,
+    .mremap = kproc_process_mremap_current,
     .alloc = port_alloc,
     .free = port_free,
 };
@@ -231,43 +189,43 @@ static const struct ks_host_file_ops g_file_ops = {
 };
 
 static const struct ks_host_task_ops g_task_ops = {
-    .current_pid = port_current_pid,
-    .current_tid = port_current_tid,
-    .current_ppid = port_current_ppid,
-    .current_uid = port_current_uid,
-    .current_euid = port_current_euid,
-    .current_gid = port_current_gid,
-    .current_egid = port_current_egid,
-    .set_current_ids = user_process_set_current_ids,
-    .setpgid = user_process_setpgid,
-    .getpgid = user_process_getpgid,
-    .getsid = user_process_getsid,
-    .setsid = user_process_setsid,
-    .getgroups = user_process_getgroups,
-    .setgroups = user_process_setgroups,
-    .task_policy = user_process_task_policy,
-    .task_policy_by_pid = user_process_task_policy_by_pid,
-    .signal_state = user_process_signal_state,
-    .send_signal = user_process_send_signal,
-    .futex_wait = user_process_futex_wait,
-    .futex_wake = user_process_futex_wake,
-    .signal_mask_get = user_process_signal_mask_get,
-    .signal_mask_set = user_process_signal_mask_set,
-    .signal_saved_mask_get = user_process_signal_saved_mask_get,
-    .signal_saved_mask_set = user_process_signal_saved_mask_set,
-    .current_is_user_process = port_is_user_process,
-    .process_count = port_process_count,
-    .current_fs_base = port_current_fs_base,
-    .set_current_fs_base = port_set_fs_base,
+    .current_pid = kproc_process_current_pid,
+    .current_tid = kproc_process_current_tid,
+    .current_ppid = kproc_process_current_ppid,
+    .current_uid = kproc_process_current_uid,
+    .current_euid = kproc_process_current_euid,
+    .current_gid = kproc_process_current_gid,
+    .current_egid = kproc_process_current_egid,
+    .set_current_ids = kproc_process_set_current_ids,
+    .setpgid = kproc_process_setpgid,
+    .getpgid = kproc_process_getpgid,
+    .getsid = kproc_process_getsid,
+    .setsid = kproc_process_setsid,
+    .getgroups = kproc_process_getgroups,
+    .setgroups = kproc_process_setgroups,
+    .task_policy = kproc_process_task_policy,
+    .task_policy_by_pid = kproc_process_task_policy_by_pid,
+    .signal_state = kproc_process_signal_state,
+    .send_signal = kproc_process_send_signal,
+    .futex_wait = kproc_process_futex_wait,
+    .futex_wake = kproc_process_futex_wake,
+    .signal_mask_get = kproc_process_signal_mask_get,
+    .signal_mask_set = kproc_process_signal_mask_set,
+    .signal_saved_mask_get = kproc_process_signal_saved_mask_get,
+    .signal_saved_mask_set = kproc_process_signal_saved_mask_set,
+    .current_is_user_process = kproc_process_current_is_user_process,
+    .process_count = kproc_process_count,
+    .current_fs_base = kproc_process_current_fs_base,
+    .set_current_fs_base = kproc_process_set_current_fs_base,
     .current_cpu_times = port_cpu_times,
-    .exit_current = port_exit_current,
-    .exit_current_signal = user_process_exit_signal,
-    .yield_current = port_yield_current,
-    .sleep_until_ns = port_sleep_until_ns,
-    .clone_current = user_process_clone_current,
-    .wait_child = user_process_wait_child,
-    .set_tid_address = user_process_set_tid_address,
-    .exit_group_current = user_process_exit_group,
+    .exit_current = kproc_process_exit,
+    .exit_current_signal = kproc_process_exit_signal,
+    .yield_current = kproc_process_yield_current,
+    .sleep_until_ns = kproc_process_sleep_until_ns,
+    .clone_current = kproc_process_clone_current,
+    .wait_child = kproc_process_wait_child,
+    .set_tid_address = kproc_process_set_tid_address,
+    .exit_group_current = kproc_process_exit_group_current,
     .exec_current = user_process_exec_current,
 };
 

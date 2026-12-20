@@ -4,7 +4,7 @@
 #include "kb.h"
 #include "kt.h"
 #include "serial.h"
-#include "user_process.h"
+#include "kproc.h"
 
 #define RAMFS_PATH_MAX 128
 #define RAMFS_MAX_PIPES 16U
@@ -105,6 +105,7 @@ struct ramfs_mount {
 };
 
 struct ramfs_ofd {
+    struct kproc_file file;
     const struct ramfs_node *node;
     struct ramfs_pipe *pipe;
     struct ramfs_eventfd *eventfd;
@@ -112,10 +113,17 @@ struct ramfs_ofd {
     struct ramfs_pty *pty;
     uint64_t offset;
     int flags;
-    uint32_t refs;
     bool used;
     bool pipe_write;
     bool pty_master;
+};
+
+static void ramfs_file_release(struct kproc_file *file);
+static int64_t ramfs_file_data(struct kproc_file *file, const uint8_t **data,
+                               uint64_t *size);
+static const struct kproc_file_ops g_ramfs_file_ops = {
+    .release = ramfs_file_release,
+    .data = ramfs_file_data,
 };
 
 static const char root_hello[] = "hello from rootfs\n";
@@ -230,8 +238,6 @@ static struct ramfs_node g_nodes[] = {
       sizeof(root_group) - 1U, 100U },
 };
 
-static struct ramfs_fd g_boot_fds[RAMFS_MAX_FDS];
-static struct ramfs_fd *g_active_fds;
 static struct ramfs_ofd g_ofds[RAMFS_MAX_OFDS];
 static struct ramfs_pipe g_pipes[RAMFS_MAX_PIPES];
 static struct ramfs_eventfd g_eventfds[RAMFS_MAX_EVENTFDS];
@@ -239,41 +245,14 @@ static struct ramfs_epoll g_epolls[RAMFS_MAX_EPOLLS];
 static struct ramfs_pty g_ptys[RAMFS_MAX_PTYS];
 static struct ramfs_mount g_mounts[RAMFS_MAX_MOUNTS];
 
-static struct ramfs_fd *ramfs_fds(void)
+static void ramfs_file_release(struct kproc_file *file)
 {
-    return g_active_fds != NULL ? g_active_fds : g_boot_fds;
-}
+    struct ramfs_ofd *ofd = file != NULL
+                                ? (struct ramfs_ofd *)file->data
+                                : NULL;
 
-static struct ramfs_ofd *ramfs_ofd_alloc(const struct ramfs_node *node,
-                                         int flags)
-{
-    for (uint32_t i = 0U; i < RAMFS_MAX_OFDS; i++) {
-        if (g_ofds[i].used)
-            continue;
-        g_ofds[i] = (struct ramfs_ofd){ 0 };
-        g_ofds[i].used = true;
-        g_ofds[i].refs = 1U;
-        g_ofds[i].node = node;
-        g_ofds[i].flags = flags;
-        return &g_ofds[i];
-    }
-    return NULL;
-}
-
-static void ramfs_ofd_get(struct ramfs_ofd *ofd)
-{
-    if (ofd != NULL && ofd->used)
-        ofd->refs++;
-}
-
-static void ramfs_ofd_put(struct ramfs_ofd *ofd)
-{
     if (ofd == NULL || !ofd->used)
         return;
-    if (ofd->refs > 1U) {
-        ofd->refs--;
-        return;
-    }
     if (ofd->pipe != NULL) {
         if (ofd->pipe_write) {
             if (ofd->pipe->writers > 0U)
@@ -303,20 +282,54 @@ static void ramfs_ofd_put(struct ramfs_ofd *ofd)
     *ofd = (struct ramfs_ofd){ 0 };
 }
 
-static struct ramfs_fd *ramfs_fd_slot(int fd)
+static int64_t ramfs_file_data(struct kproc_file *file, const uint8_t **data,
+                               uint64_t *size)
 {
-    struct ramfs_fd *fds = ramfs_fds();
+    struct ramfs_ofd *ofd = file != NULL
+                                ? (struct ramfs_ofd *)file->data
+                                : NULL;
 
-    if (fd < 0 || (uint32_t)fd >= RAMFS_MAX_FDS || !fds[fd].used)
-        return NULL;
-    return &fds[fd];
+    if (ofd == NULL || ofd->node == NULL ||
+        ofd->node->type != RAMFS_FILE)
+        return -RAMFS_EACCES;
+    if (data != NULL)
+        *data = ofd->node->data;
+    if (size != NULL)
+        *size = ofd->node->size;
+    return 0;
+}
+
+static struct ramfs_ofd *ramfs_ofd_alloc(const struct ramfs_node *node,
+                                         int flags)
+{
+    for (uint32_t i = 0U; i < RAMFS_MAX_OFDS; i++) {
+        if (g_ofds[i].used)
+            continue;
+        g_ofds[i] = (struct ramfs_ofd){ 0 };
+        g_ofds[i].used = true;
+        g_ofds[i].node = node;
+        g_ofds[i].flags = flags;
+        kproc_file_init(&g_ofds[i].file, &g_ramfs_file_ops, &g_ofds[i]);
+        return &g_ofds[i];
+    }
+    return NULL;
+}
+
+static void ramfs_ofd_put(struct ramfs_ofd *ofd)
+{
+    if (ofd != NULL && ofd->used)
+        kproc_file_release(&ofd->file);
 }
 
 static struct ramfs_ofd *ramfs_get_ofd(int fd)
 {
-    struct ramfs_fd *entry = ramfs_fd_slot(fd);
+    struct kproc_process *process = kproc_process_current();
+    struct kproc_file *file;
 
-    return entry != NULL ? entry->ofd : NULL;
+    if (process == NULL)
+        return NULL;
+    file = kproc_process_fd_get(process, fd);
+    return file != NULL ? (struct ramfs_ofd *)file->data : NULL;
 }
 
 static int ramfs_append_path(char *out, size_t capacity, size_t *len,
@@ -347,7 +360,7 @@ static int ramfs_resolve_path(int dirfd, const char *path, char *out,
         return -RAMFS_ENOENT;
     if (path[0] != '/') {
         if (dirfd == KS_AT_FDCWD) {
-            base = user_process_current_cwd();
+            base = kproc_process_current_cwd();
         } else {
             struct ramfs_ofd *ofd = ramfs_get_ofd(dirfd);
 
@@ -536,14 +549,17 @@ static bool ramfs_mount_path_busy(const char *path, const char *prefix)
 
 static bool ramfs_mount_busy(const char *target, const char *source)
 {
-    struct ramfs_fd *fds = ramfs_fds();
+    const struct kproc_fd_table *table =
+        kproc_process_fd_table(kproc_process_current());
 
-    for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++) {
+    if (table == NULL)
+        return false;
+    for (uint32_t i = 0U; i < KPROC_CONFIG_MAX_FDS; i++) {
         struct ramfs_ofd *ofd;
 
-        if (!fds[i].used)
+        if (!table->fds[i].used || table->fds[i].file == NULL)
             continue;
-        ofd = fds[i].ofd;
+        ofd = (struct ramfs_ofd *)table->fds[i].file->data;
         if (ofd == NULL || ofd->node == NULL)
             continue;
         if (ramfs_mount_path_busy(ofd->node->path, target) ||
@@ -654,17 +670,11 @@ int64_t ramfs_umount2(const char *target, int flags)
 
 static int ramfs_fd_alloc(struct ramfs_ofd *ofd, bool cloexec)
 {
-    struct ramfs_fd *fds = ramfs_fds();
+    struct kproc_process *process = kproc_process_current();
 
-    for (int fd = 0; fd < (int)RAMFS_MAX_FDS; fd++) {
-        if (fds[fd].used)
-            continue;
-        fds[fd].used = true;
-        fds[fd].ofd = ofd;
-        fds[fd].cloexec = cloexec;
-        return fd;
-    }
-    return -24; /* EMFILE */
+    if (process == NULL || ofd == NULL)
+        return -RAMFS_EBADF;
+    return kproc_process_fd_install(process, &ofd->file, cloexec);
 }
 
 static uint64_t ramfs_pty_ring_read(struct ramfs_pty_ring *ring, void *dst,
@@ -847,74 +857,36 @@ static void ramfs_epoll_drop_fd(int fd)
     }
 }
 
-void ramfs_fd_table_clear(struct ramfs_fd *fds)
+void ramfs_fd_closed(int fd)
 {
-    if (fds == NULL)
-        return;
-    for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++) {
-        if (fds[i].used) {
-            ramfs_epoll_drop_fd((int)i);
-            ramfs_ofd_put(fds[i].ofd);
-        }
-        fds[i] = (struct ramfs_fd){ 0 };
-    }
+    ramfs_epoll_drop_fd(fd);
 }
 
-void ramfs_fd_table_close_cloexec(struct ramfs_fd *fds)
-{
-    if (fds == NULL)
-        return;
-    for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++) {
-        if (!fds[i].used || !fds[i].cloexec)
-            continue;
-        ramfs_epoll_drop_fd((int)i);
-        ramfs_ofd_put(fds[i].ofd);
-        fds[i] = (struct ramfs_fd){ 0 };
-    }
-}
-
-void ramfs_fd_table_init(struct ramfs_fd *fds)
+void ramfs_stdio_init(struct kproc_process *process)
 {
     struct ramfs_ofd *ofd;
 
-    if (fds == NULL)
+    if (process == NULL)
         return;
-    ramfs_fd_table_clear(fds);
     ofd = ramfs_ofd_alloc(&g_nodes[8], KS_O_RDONLY);
-    if (ofd != NULL) {
-        fds[0].used = true;
-        fds[0].ofd = ofd;
-    }
-    ofd = ramfs_ofd_alloc(&g_nodes[8], KS_O_WRONLY);
-    if (ofd != NULL) {
-        fds[1].used = true;
-        fds[1].ofd = ofd;
-    }
-    ofd = ramfs_ofd_alloc(&g_nodes[8], KS_O_WRONLY);
-    if (ofd != NULL) {
-        fds[2].used = true;
-        fds[2].ofd = ofd;
-    }
-}
-
-void ramfs_fd_table_copy(struct ramfs_fd *dst, const struct ramfs_fd *src)
-{
-    if (dst == NULL || src == NULL || dst == src)
+    if (ofd == NULL)
         return;
-    ramfs_fd_table_clear(dst);
-    for (uint32_t i = 0U; i < RAMFS_MAX_FDS; i++) {
-        if (!src[i].used)
-            continue;
-        dst[i].used = true;
-        dst[i].ofd = src[i].ofd;
-        dst[i].cloexec = src[i].cloexec;
-        ramfs_ofd_get(src[i].ofd);
+    if (kproc_process_fd_install(process, &ofd->file, false) < 0) {
+        ramfs_ofd_put(ofd);
+        return;
     }
-}
-
-void ramfs_set_active_fds(struct ramfs_fd *fds)
-{
-    g_active_fds = fds != NULL ? fds : g_boot_fds;
+    ofd = ramfs_ofd_alloc(&g_nodes[8], KS_O_WRONLY);
+    if (ofd == NULL)
+        return;
+    if (kproc_process_fd_install(process, &ofd->file, false) < 0) {
+        ramfs_ofd_put(ofd);
+        return;
+    }
+    ofd = ramfs_ofd_alloc(&g_nodes[8], KS_O_WRONLY);
+    if (ofd == NULL)
+        return;
+    if (kproc_process_fd_install(process, &ofd->file, false) < 0)
+        ramfs_ofd_put(ofd);
 }
 
 int ramfs_get_file_at(int dirfd, const char *path,
@@ -942,25 +914,9 @@ int ramfs_get_file(const char *path, const uint8_t **data, uint64_t *size)
     return ramfs_get_file_at(KS_AT_FDCWD, path, data, size);
 }
 
-int ramfs_fd_file_data(int fd, const uint8_t **data, uint64_t *size)
-{
-    struct ramfs_ofd *entry = ramfs_get_ofd(fd);
-
-    if (entry == NULL)
-        return -RAMFS_EBADF;
-    if (entry->node == NULL || entry->node->type != RAMFS_FILE)
-        return -RAMFS_EACCES;
-    if (data != NULL)
-        *data = entry->node->data;
-    if (size != NULL)
-        *size = entry->node->size;
-    return 0;
-}
 
 void ramfs_init(void)
 {
-    ramfs_fd_table_init(g_boot_fds);
-    ramfs_set_active_fds(g_boot_fds);
     for (size_t i = 0U; i < sizeof(g_nodes) / sizeof(g_nodes[0]); i++) {
         if (g_nodes[i].data == (const uint8_t *)busybox_elf_start)
             g_nodes[i].size =
@@ -973,7 +929,6 @@ void ramfs_init(void)
 int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode)
 {
     const struct ramfs_node *node;
-    struct ramfs_fd *fds = ramfs_fds();
     int access_mode = flags & KS_O_ACCMODE;
 
     (void)mode;
@@ -999,32 +954,28 @@ int64_t ramfs_openat(int dirfd, const char *path, int flags, int mode)
         return -RAMFS_EROFS;
     if (node->type == RAMFS_DIR && access_mode != KS_O_RDONLY)
         return -RAMFS_EISDIR;
-    for (int fd = 0; fd < (int)RAMFS_MAX_FDS; fd++) {
-        struct ramfs_ofd *ofd;
+    {
+        struct ramfs_ofd *ofd = ramfs_ofd_alloc(node, flags & ~KS_O_CLOEXEC);
+        int fd;
 
-        if (fds[fd].used)
-            continue;
-        ofd = ramfs_ofd_alloc(node, flags & ~KS_O_CLOEXEC);
         if (ofd == NULL)
             return -23; /* ENFILE */
-        fds[fd].used = true;
-        fds[fd].ofd = ofd;
-        fds[fd].cloexec = (flags & KS_O_CLOEXEC) != 0;
+        fd = ramfs_fd_alloc(ofd, (flags & KS_O_CLOEXEC) != 0);
+        if (fd < 0) {
+            ramfs_ofd_put(ofd);
+            return fd;
+        }
         return fd;
     }
-    return -24; /* EMFILE */
 }
 
 int64_t ramfs_close(int fd)
 {
-    struct ramfs_fd *entry = ramfs_fd_slot(fd);
+    struct kproc_process *process = kproc_process_current();
 
-    if (entry == NULL)
+    if (process == NULL)
         return -RAMFS_EBADF;
-    ramfs_epoll_drop_fd(fd);
-    ramfs_ofd_put(entry->ofd);
-    *entry = (struct ramfs_fd){ 0 };
-    return 0;
+    return kproc_process_fd_close(process, fd);
 }
 
 int64_t ramfs_read(int fd, void *kbuf, uint64_t len)
@@ -1051,7 +1002,7 @@ int64_t ramfs_read(int fd, void *kbuf, uint64_t len)
                 return 0;
             if ((entry->flags & KS_O_NONBLOCK) != 0)
                 return -RAMFS_EAGAIN;
-            if (user_process_signal_pending_effective())
+            if (kproc_process_signal_pending_effective())
                 return -RAMFS_EINTR;
             kt_sched_yield();
         }
@@ -1074,7 +1025,7 @@ int64_t ramfs_read(int fd, void *kbuf, uint64_t len)
                 break;
             if ((entry->flags & KS_O_NONBLOCK) != 0)
                 return -RAMFS_EAGAIN;
-            if (user_process_signal_pending_effective())
+            if (kproc_process_signal_pending_effective())
                 return -RAMFS_EINTR;
             kt_sched_yield();
         }
@@ -1107,7 +1058,7 @@ int64_t ramfs_read(int fd, void *kbuf, uint64_t len)
                 return 0;
             if ((entry->flags & KS_O_NONBLOCK) != 0)
                 return -RAMFS_EAGAIN;
-            if (user_process_signal_pending_effective())
+            if (kproc_process_signal_pending_effective())
                 return -RAMFS_EINTR;
             kt_sched_yield();
         }
@@ -1150,15 +1101,15 @@ int64_t ramfs_write(int fd, const void *kbuf, uint64_t len)
             return 0;
         for (;;) {
             if (pipe->readers == 0U) {
-                (void)user_process_send_signal(
-                    (int)user_process_current_pid(), 0, 13);
+                (void)kproc_process_send_signal(
+                    (int)kproc_process_current_pid(), 0, 13);
                 return -RAMFS_EPIPE;
             }
             if (pipe->bytes < RAMFS_PIPE_CAPACITY)
                 break;
             if ((entry->flags & KS_O_NONBLOCK) != 0)
                 return -RAMFS_EAGAIN;
-            if (user_process_signal_pending_effective())
+            if (kproc_process_signal_pending_effective())
                 return -RAMFS_EINTR;
             kt_sched_yield();
         }
@@ -1189,7 +1140,7 @@ int64_t ramfs_write(int fd, const void *kbuf, uint64_t len)
             }
             if ((entry->flags & KS_O_NONBLOCK) != 0)
                 return -RAMFS_EAGAIN;
-            if (user_process_signal_pending_effective())
+            if (kproc_process_signal_pending_effective())
                 return -RAMFS_EINTR;
             kt_sched_yield();
         }
@@ -1211,7 +1162,7 @@ int64_t ramfs_write(int fd, const void *kbuf, uint64_t len)
                 break;
             if ((entry->flags & KS_O_NONBLOCK) != 0)
                 return -RAMFS_EAGAIN;
-            if (user_process_signal_pending_effective())
+            if (kproc_process_signal_pending_effective())
                 return -RAMFS_EINTR;
             kt_sched_yield();
         }
@@ -1312,7 +1263,7 @@ int64_t ramfs_newfstatat(int dirfd, const char *path,
 
 int64_t ramfs_getcwd(char *buf, uint64_t size)
 {
-    const char *cwd = user_process_current_cwd();
+    const char *cwd = kproc_process_current_cwd();
     uint64_t len = 0U;
 
     if (buf == NULL)
@@ -1340,46 +1291,25 @@ int64_t ramfs_chdir(const char *path)
         return -RAMFS_ENOENT;
     if (node->type != RAMFS_DIR)
         return -RAMFS_ENOTDIR;
-    return user_process_chdir(full);
+    return kproc_process_chdir(full);
 }
 
 int64_t ramfs_dup(int oldfd)
 {
-    struct ramfs_ofd *ofd = ramfs_get_ofd(oldfd);
-    struct ramfs_fd *fds = ramfs_fds();
+    struct kproc_process *process = kproc_process_current();
 
-    if (ofd == NULL)
+    if (process == NULL)
         return -RAMFS_EBADF;
-    for (int new_fd = 0; new_fd < (int)RAMFS_MAX_FDS; new_fd++) {
-        if (fds[new_fd].used)
-            continue;
-        fds[new_fd].used = true;
-        fds[new_fd].ofd = ofd;
-        fds[new_fd].cloexec = false;
-        ramfs_ofd_get(ofd);
-        return new_fd;
-    }
-    return -24; /* EMFILE */
+    return kproc_process_fd_dup_from(process, oldfd, 0, false);
 }
 
 int64_t ramfs_dup3(int oldfd, int newfd, int flags)
 {
-    struct ramfs_ofd *ofd = ramfs_get_ofd(oldfd);
-    struct ramfs_fd *fds = ramfs_fds();
+    struct kproc_process *process = kproc_process_current();
 
-    if ((flags & ~KS_O_CLOEXEC) != 0 || oldfd == newfd)
-        return -22; /* EINVAL */
-    if (ofd == NULL || newfd < 0 || (uint32_t)newfd >= RAMFS_MAX_FDS)
+    if (process == NULL)
         return -RAMFS_EBADF;
-    if (fds[newfd].used) {
-        ramfs_ofd_put(fds[newfd].ofd);
-        fds[newfd] = (struct ramfs_fd){ 0 };
-    }
-    fds[newfd].used = true;
-    fds[newfd].ofd = ofd;
-    fds[newfd].cloexec = (flags & KS_O_CLOEXEC) != 0;
-    ramfs_ofd_get(ofd);
-    return newfd;
+    return kproc_process_fd_dup3(process, oldfd, newfd, (uint32_t)flags);
 }
 
 static uint16_t ramfs_poll_revents(const struct ramfs_ofd *entry,
@@ -1464,7 +1394,7 @@ int64_t ramfs_poll(struct ks_host_pollfd *fds, uint32_t nfds, int timeout_ms)
     for (;;) {
         int ready = 0;
 
-        if (user_process_signal_pending_effective())
+        if (kproc_process_signal_pending_effective())
             return -RAMFS_EINTR;
         for (uint32_t i = 0U; i < nfds; i++) {
             struct ramfs_ofd *entry;
@@ -1835,29 +1765,26 @@ int64_t ramfs_ioctl(int fd, uint32_t request, void *kbuf, uint64_t len)
 int64_t ramfs_fcntl(int fd, int cmd, uint64_t arg)
 {
     struct ramfs_ofd *entry = ramfs_get_ofd(fd);
-    struct ramfs_fd *fds = ramfs_fds();
-    int start_fd;
+    struct kproc_process *process = kproc_process_current();
 
-    if (entry == NULL)
+    if (entry == NULL || process == NULL)
         return -RAMFS_EBADF;
     switch (cmd) {
     case KS_F_DUPFD:
     case KS_F_DUPFD_CLOEXEC:
-        start_fd = arg > RAMFS_MAX_FDS ? (int)RAMFS_MAX_FDS : (int)arg;
-        for (int new_fd = start_fd; new_fd < (int)RAMFS_MAX_FDS; new_fd++) {
-            if (fds[new_fd].used)
-                continue;
-            fds[new_fd].used = true;
-            fds[new_fd].ofd = entry;
-            fds[new_fd].cloexec = cmd == KS_F_DUPFD_CLOEXEC;
-            ramfs_ofd_get(entry);
-            return new_fd;
-        }
-        return -24; /* EMFILE */
-    case KS_F_GETFD:
-        return fds[fd].cloexec ? KS_FD_CLOEXEC : 0;
+        return kproc_process_fd_dup_from(process, fd, (int)arg,
+                                         cmd == KS_F_DUPFD_CLOEXEC);
+    case KS_F_GETFD: {
+        bool cloexec = false;
+
+        if (kproc_process_fd_get_cloexec(process, fd, &cloexec) < 0)
+            return -RAMFS_EBADF;
+        return cloexec ? KS_FD_CLOEXEC : 0;
+    }
     case KS_F_SETFD:
-        fds[fd].cloexec = (arg & KS_FD_CLOEXEC) != 0;
+        if (kproc_process_fd_set_cloexec(process, fd,
+                                         (arg & KS_FD_CLOEXEC) != 0) < 0)
+            return -RAMFS_EBADF;
         return 0;
     case KS_F_GETFL:
         return entry->flags;
@@ -2220,7 +2147,7 @@ int64_t ramfs_epoll_pwait(int epfd, struct ks_host_epoll_event *events,
         struct ramfs_epoll *epoll = ep_ofd->epoll;
         uint32_t ready = 0U;
 
-        if (user_process_signal_pending_effective())
+        if (kproc_process_signal_pending_effective())
             return -RAMFS_EINTR;
         for (uint32_t i = 0U; i < epoll->count && ready < limit; i++) {
             struct ramfs_ofd *target = ramfs_get_ofd(epoll->items[i].fd);
