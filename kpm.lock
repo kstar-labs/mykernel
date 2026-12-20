@@ -105,15 +105,15 @@ version = "0.5.0"
 license = "MIT"
 contract = "ks-host-1"
 repository = "https://github.com/kstar-labs/ks"
-source = "git:https://github.com/kstar-labs/ks#f90ca1f2108ff99a65fe5fbd2d41327c7ad98319"
-source_commit = "f90ca1f2108ff99a65fe5fbd2d41327c7ad98319"
+source = "git:https://github.com/kstar-labs/ks#f510b27f38f08aaa00d8caab9453049a1630baa5"
+source_commit = "f510b27f38f08aaa00d8caab9453049a1630baa5"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.5.0"
 include = ["include"]
 build_cflags = []
 build_sources = ["kpm/ks_impl.c", "kpm/ks_host_defaults.c", "build/kpm/ks_host_ops.c"]
-manifest_hash = "f5d549219b349ff97f1c5e68f009f85eef8c6470bd88b0bc0960fb3c44392e8f"
+manifest_hash = "785d65522a00136275cf4d04c039c5205e18bfef23af1b8c6049e00f6dbf2a64"
 
 [[artifact]]
 package = "kb"
@@ -204,6 +204,12 @@ package = "ks"
 path = "host/host_contract.toml"
 sha256 = "cdeb55f0c37837011cc4a0b1ffaeb9c9de62b578992e737d6f556e5aad54aa76"
 size = 6003
+
+[[artifact]]
+package = "ks"
+path = "skills/ks-host-ops/SKILL.md"
+sha256 = "f290f629292adb7579f476a6e8466c85a2af874b030634630620a7a1a8dec2ba"
+size = 3300
 
 [[artifact]]
 package = "ks"

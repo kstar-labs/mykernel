@@ -49,7 +49,8 @@ boot
 `ks` 的 memory/task host ops 进一步由 ks package 的 `host_contract.toml` 生成固定
 符号名的函数指针表和 `ks_host_ops_register()`。mykernel 只实现 required 和需要覆盖
 的固定名字函数；optional ops 由 ks package 提供的 weak kproc 默认实现提供。file/system/log
-三组 ops 目前仍由 `src/host/ks_port.c` 手工注册。
+三组 ops 目前仍由 `src/host/ks_port.c` 手工注册。`AGENTS.md` 和
+`.kpm/vendor/ks/skills/ks-host-ops/SKILL.md` 给出了 AI coding 时遵循同一契约的流程。
 
 ```sh
 # x86_64
