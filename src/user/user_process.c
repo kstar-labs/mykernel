@@ -2,6 +2,7 @@
 #include "user_process.h"
 
 #include "ks_shim.h"
+#include "ks_host_ops.h"
 
 #include "cpu.h"
 #include "kb.h"
@@ -313,7 +314,7 @@ static bool user_path_is_proc_self(const char *path)
     return path[i] == '\0';
 }
 
-int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
+int ks_host_task_exec_current(int dirfd, const char *path, uint64_t flags,
                               char *const argv[], char *const envp[],
                               void *frame_ptr)
 {

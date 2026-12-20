@@ -46,6 +46,11 @@ boot
 该包的 compile group，因此源码树中不再保存 `*_impl.c`。`ks` 的实现源仍依赖 mykernel
 提供的 `src/host/ks_shim.h`。
 
+`ks` 的 memory/task host ops 进一步由 ks package 的 `host_contract.toml` 生成固定
+符号名的函数指针表和 `ks_host_ops_register()`。mykernel 只实现 required 和需要覆盖
+的固定名字函数；optional ops 由 ks package 提供的 weak kproc 默认实现提供。file/system/log
+三组 ops 目前仍由 `src/host/ks_port.c` 手工注册。
+
 ```sh
 # x86_64
 kpm build

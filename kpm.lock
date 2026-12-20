@@ -105,15 +105,15 @@ version = "0.5.0"
 license = "MIT"
 contract = "ks-host-1"
 repository = "https://github.com/kstar-labs/ks"
-source = "git:https://github.com/kstar-labs/ks#f9506affe538ce6a4b626c11c951e2e07c882477"
-source_commit = "f9506affe538ce6a4b626c11c951e2e07c882477"
+source = "git:https://github.com/kstar-labs/ks#f90ca1f2108ff99a65fe5fbd2d41327c7ad98319"
+source_commit = "f90ca1f2108ff99a65fe5fbd2d41327c7ad98319"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.5.0"
 include = ["include"]
 build_cflags = []
-build_sources = ["kpm/ks_impl.c"]
-manifest_hash = "3ed91558751e2a6e788c9be79c1e31b7b45a08684303c85e71f85417065ac4ea"
+build_sources = ["kpm/ks_impl.c", "kpm/ks_host_defaults.c", "build/kpm/ks_host_ops.c"]
+manifest_hash = "f5d549219b349ff97f1c5e68f009f85eef8c6470bd88b0bc0960fb3c44392e8f"
 
 [[artifact]]
 package = "kb"
@@ -195,9 +195,33 @@ size = 300574
 
 [[artifact]]
 package = "ks"
+path = "include/ks_host_ops.h"
+sha256 = "d53ed34dbd9f429462914db15ba8fafca9cf0cb10760e0d9e5cd7857861355a9"
+size = 6416
+
+[[artifact]]
+package = "ks"
+path = "host/host_contract.toml"
+sha256 = "cdeb55f0c37837011cc4a0b1ffaeb9c9de62b578992e737d6f556e5aad54aa76"
+size = 6003
+
+[[artifact]]
+package = "ks"
 path = "kpm/ks_impl.c"
 sha256 = "56860da5eeb64b9484c76bc2e3b882cd6afba80e3d5669bafa42bd19bd00fcbd"
 size = 161
+
+[[artifact]]
+package = "ks"
+path = "kpm/ks_host_defaults.c"
+sha256 = "878c4e43ac2a158fda78a1b963b29de756c5a67922b1785da60eeb65b90062af"
+size = 5534
+
+[[artifact]]
+package = "ks"
+path = "build/kpm/ks_host_ops.c"
+sha256 = "799c5d0a5fdb61c60ca907514ce0d0322f4beb7ff05303dfd0ff9a86e4ebbf8f"
+size = 3003
 
 [[dependency]]
 package = "kb"

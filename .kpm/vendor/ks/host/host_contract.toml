@@ -1,0 +1,347 @@
+version = 1
+
+[host]
+register = "ks_host_ops_register"
+include = ["ks.h", "ks_host_ops.h"]
+
+[[group]]
+name = "memory"
+struct = "ks_host_memory_ops"
+variable = "ks_host_memory_ops_table"
+setter = "ks_set_memory_ops"
+
+[[group]]
+name = "task"
+struct = "ks_host_task_ops"
+variable = "ks_host_task_ops_table"
+setter = "ks_set_task_ops"
+
+[[field]]
+group = "memory"
+name = "copy_from_user"
+symbol = "ks_host_memory_copy_from_user"
+required = true
+
+[[field]]
+group = "memory"
+name = "copy_to_user"
+symbol = "ks_host_memory_copy_to_user"
+required = true
+
+[[field]]
+group = "memory"
+name = "copy_string_from_user"
+symbol = "ks_host_memory_copy_string_from_user"
+required = true
+
+[[field]]
+group = "memory"
+name = "copy_string_to_user"
+symbol = "ks_host_memory_copy_string_to_user"
+required = true
+
+[[field]]
+group = "memory"
+name = "user_range_accessible"
+symbol = "ks_host_memory_user_range_accessible"
+required = true
+
+[[field]]
+group = "memory"
+name = "total_pages"
+symbol = "ks_host_memory_total_pages"
+required = true
+
+[[field]]
+group = "memory"
+name = "free_pages"
+symbol = "ks_host_memory_free_pages"
+required = true
+
+[[field]]
+group = "memory"
+name = "page_size"
+symbol = "ks_host_memory_page_size"
+required = true
+
+[[field]]
+group = "memory"
+name = "sigret_page"
+symbol = "ks_host_memory_sigret_page"
+required = true
+
+[[field]]
+group = "memory"
+name = "brk"
+symbol = "ks_host_memory_brk"
+required = false
+
+[[field]]
+group = "memory"
+name = "sbrk"
+symbol = "ks_host_memory_sbrk"
+required = false
+
+[[field]]
+group = "memory"
+name = "mmap"
+symbol = "ks_host_memory_mmap"
+required = false
+
+[[field]]
+group = "memory"
+name = "munmap"
+symbol = "ks_host_memory_munmap"
+required = false
+
+[[field]]
+group = "memory"
+name = "mprotect"
+symbol = "ks_host_memory_mprotect"
+required = false
+
+[[field]]
+group = "memory"
+name = "mremap"
+symbol = "ks_host_memory_mremap"
+required = false
+
+[[field]]
+group = "memory"
+name = "alloc"
+symbol = "ks_host_memory_alloc"
+required = true
+
+[[field]]
+group = "memory"
+name = "free"
+symbol = "ks_host_memory_free"
+required = true
+
+[[field]]
+group = "task"
+name = "current_pid"
+symbol = "ks_host_task_current_pid"
+required = false
+
+[[field]]
+group = "task"
+name = "current_tid"
+symbol = "ks_host_task_current_tid"
+required = false
+
+[[field]]
+group = "task"
+name = "current_ppid"
+symbol = "ks_host_task_current_ppid"
+required = false
+
+[[field]]
+group = "task"
+name = "current_uid"
+symbol = "ks_host_task_current_uid"
+required = false
+
+[[field]]
+group = "task"
+name = "current_euid"
+symbol = "ks_host_task_current_euid"
+required = false
+
+[[field]]
+group = "task"
+name = "current_gid"
+symbol = "ks_host_task_current_gid"
+required = false
+
+[[field]]
+group = "task"
+name = "current_egid"
+symbol = "ks_host_task_current_egid"
+required = false
+
+[[field]]
+group = "task"
+name = "set_current_ids"
+symbol = "ks_host_task_set_current_ids"
+required = false
+
+[[field]]
+group = "task"
+name = "setpgid"
+symbol = "ks_host_task_setpgid"
+required = false
+
+[[field]]
+group = "task"
+name = "getpgid"
+symbol = "ks_host_task_getpgid"
+required = false
+
+[[field]]
+group = "task"
+name = "getsid"
+symbol = "ks_host_task_getsid"
+required = false
+
+[[field]]
+group = "task"
+name = "setsid"
+symbol = "ks_host_task_setsid"
+required = false
+
+[[field]]
+group = "task"
+name = "getgroups"
+symbol = "ks_host_task_getgroups"
+required = false
+
+[[field]]
+group = "task"
+name = "setgroups"
+symbol = "ks_host_task_setgroups"
+required = false
+
+[[field]]
+group = "task"
+name = "current_is_user_process"
+symbol = "ks_host_task_current_is_user_process"
+required = false
+
+[[field]]
+group = "task"
+name = "process_count"
+symbol = "ks_host_task_process_count"
+required = false
+
+[[field]]
+group = "task"
+name = "current_fs_base"
+symbol = "ks_host_task_current_fs_base"
+required = false
+
+[[field]]
+group = "task"
+name = "set_current_fs_base"
+symbol = "ks_host_task_set_current_fs_base"
+required = false
+
+[[field]]
+group = "task"
+name = "current_cpu_times"
+symbol = "ks_host_task_current_cpu_times"
+required = true
+
+[[field]]
+group = "task"
+name = "exit_current"
+symbol = "ks_host_task_exit_current"
+required = false
+
+[[field]]
+group = "task"
+name = "exit_current_signal"
+symbol = "ks_host_task_exit_current_signal"
+required = false
+
+[[field]]
+group = "task"
+name = "yield_current"
+symbol = "ks_host_task_yield_current"
+required = false
+
+[[field]]
+group = "task"
+name = "sleep_until_ns"
+symbol = "ks_host_task_sleep_until_ns"
+required = false
+
+[[field]]
+group = "task"
+name = "clone_current"
+symbol = "ks_host_task_clone_current"
+required = false
+
+[[field]]
+group = "task"
+name = "wait_child"
+symbol = "ks_host_task_wait_child"
+required = false
+
+[[field]]
+group = "task"
+name = "set_tid_address"
+symbol = "ks_host_task_set_tid_address"
+required = false
+
+[[field]]
+group = "task"
+name = "exit_group_current"
+symbol = "ks_host_task_exit_group_current"
+required = false
+
+[[field]]
+group = "task"
+name = "exec_current"
+symbol = "ks_host_task_exec_current"
+required = true
+
+[[field]]
+group = "task"
+name = "signal_state"
+symbol = "ks_host_task_signal_state"
+required = false
+
+[[field]]
+group = "task"
+name = "send_signal"
+symbol = "ks_host_task_send_signal"
+required = false
+
+[[field]]
+group = "task"
+name = "futex_wait"
+symbol = "ks_host_task_futex_wait"
+required = false
+
+[[field]]
+group = "task"
+name = "futex_wake"
+symbol = "ks_host_task_futex_wake"
+required = false
+
+[[field]]
+group = "task"
+name = "task_policy"
+symbol = "ks_host_task_task_policy"
+required = false
+
+[[field]]
+group = "task"
+name = "task_policy_by_pid"
+symbol = "ks_host_task_task_policy_by_pid"
+required = false
+
+[[field]]
+group = "task"
+name = "signal_mask_get"
+symbol = "ks_host_task_signal_mask_get"
+required = false
+
+[[field]]
+group = "task"
+name = "signal_mask_set"
+symbol = "ks_host_task_signal_mask_set"
+required = false
+
+[[field]]
+group = "task"
+name = "signal_saved_mask_get"
+symbol = "ks_host_task_signal_saved_mask_get"
+required = false
+
+[[field]]
+group = "task"
+name = "signal_saved_mask_set"
+symbol = "ks_host_task_signal_saved_mask_set"
+required = false

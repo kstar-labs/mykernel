@@ -3,7 +3,7 @@
 
 #include "ks_shim.h"
 #include "ks.h"
-#include "kproc.h"
+#include "ks_host_ops.h"
 #include "ramfs.h"
 
 #include "delay.h"
@@ -13,9 +13,8 @@
 #include "kt.h"
 #include "user_layout.h"
 #include "user_vm.h"
-#include "user_process.h"
 
-static void port_cpu_times(uint64_t *utime_ns, uint64_t *stime_ns)
+void ks_host_task_current_cpu_times(uint64_t *utime_ns, uint64_t *stime_ns)
 {
     if (utime_ns != NULL)
         *utime_ns = 0U;
@@ -65,85 +64,66 @@ static int port_log_write(const char *buf, uint64_t len)
     return (int)len;
 }
 
-static int port_copy_from_user(void *kdst, const void *usrc, uint64_t len)
+int ks_host_memory_copy_from_user(void *kdst, const void *usrc, uint64_t len)
 {
     return user_vm_copy_from_user(kdst, usrc, (size_t)len) ? 0 : -1;
 }
 
-static int port_copy_to_user(void *udst, const void *ksrc, uint64_t len)
+int ks_host_memory_copy_to_user(void *udst, const void *ksrc, uint64_t len)
 {
     return user_vm_copy_to_user(udst, ksrc, (size_t)len) ? 0 : -1;
 }
 
-static int port_copy_string_from_user(const char *usrc, char *kdst,
+int ks_host_memory_copy_string_from_user(const char *usrc, char *kdst,
                                       int maxlen)
 {
     return user_vm_copy_string_from_user(usrc, kdst, maxlen);
 }
 
-static int port_copy_string_to_user(const char *ksrc, char *udst,
+int ks_host_memory_copy_string_to_user(const char *ksrc, char *udst,
                                     int maxlen)
 {
     return user_vm_copy_string_to_user(ksrc, udst, maxlen);
 }
 
-static bool port_user_range_accessible(const void *uptr, uint64_t len)
+bool ks_host_memory_user_range_accessible(const void *uptr, uint64_t len)
 {
     return user_vm_range_accessible(uptr, (size_t)len);
 }
 
-static uint64_t port_page_size(void)
+uint64_t ks_host_memory_page_size(void)
 {
     return KM_PAGE_SIZE;
 }
 
-static uint64_t port_sigret_page(void)
+uint64_t ks_host_memory_sigret_page(void)
 {
     return USER_SIGRET_PAGE;
 }
 
-static void *port_alloc(uint64_t size)
+void *ks_host_memory_alloc(uint64_t size)
 {
     if (size == 0U)
         return NULL;
     return mykernel_kmalloc((size_t)size);
 }
 
-static void port_free(void *ptr)
+void ks_host_memory_free(void *ptr)
 {
     if (ptr != NULL)
         (void)mykernel_kfree(ptr);
 }
 
-static uint64_t port_total_pages(void)
+uint64_t ks_host_memory_total_pages(void)
 {
     return mykernel_total_pages();
 }
 
-static uint64_t port_free_pages(void)
+uint64_t ks_host_memory_free_pages(void)
 {
     return mykernel_free_page_count();
 }
 
-static const struct ks_host_memory_ops g_memory_ops = {
-    .copy_from_user = port_copy_from_user,
-    .copy_to_user = port_copy_to_user,
-    .copy_string_from_user = port_copy_string_from_user,
-    .copy_string_to_user = port_copy_string_to_user,
-    .user_range_accessible = port_user_range_accessible,
-    .total_pages = port_total_pages,
-    .free_pages = port_free_pages,
-    .page_size = port_page_size,
-    .sigret_page = port_sigret_page,
-    .brk = kproc_process_brk_current,
-    .sbrk = kproc_process_sbrk_current,
-    .mmap = kproc_process_mmap_current,
-    .munmap = kproc_process_munmap_current,
-    .mprotect = kproc_process_mprotect_current,
-    .mremap = kproc_process_mremap_current,
-    .alloc = port_alloc,
-    .free = port_free,
-};
 
 static const struct ks_host_file_ops g_file_ops = {
     .openat = ramfs_openat,
@@ -188,46 +168,6 @@ static const struct ks_host_file_ops g_file_ops = {
     .symlinkat = ramfs_symlinkat,
 };
 
-static const struct ks_host_task_ops g_task_ops = {
-    .current_pid = kproc_process_current_pid,
-    .current_tid = kproc_process_current_tid,
-    .current_ppid = kproc_process_current_ppid,
-    .current_uid = kproc_process_current_uid,
-    .current_euid = kproc_process_current_euid,
-    .current_gid = kproc_process_current_gid,
-    .current_egid = kproc_process_current_egid,
-    .set_current_ids = kproc_process_set_current_ids,
-    .setpgid = kproc_process_setpgid,
-    .getpgid = kproc_process_getpgid,
-    .getsid = kproc_process_getsid,
-    .setsid = kproc_process_setsid,
-    .getgroups = kproc_process_getgroups,
-    .setgroups = kproc_process_setgroups,
-    .task_policy = kproc_process_task_policy,
-    .task_policy_by_pid = kproc_process_task_policy_by_pid,
-    .signal_state = kproc_process_signal_state,
-    .send_signal = kproc_process_send_signal,
-    .futex_wait = kproc_process_futex_wait,
-    .futex_wake = kproc_process_futex_wake,
-    .signal_mask_get = kproc_process_signal_mask_get,
-    .signal_mask_set = kproc_process_signal_mask_set,
-    .signal_saved_mask_get = kproc_process_signal_saved_mask_get,
-    .signal_saved_mask_set = kproc_process_signal_saved_mask_set,
-    .current_is_user_process = kproc_process_current_is_user_process,
-    .process_count = kproc_process_count,
-    .current_fs_base = kproc_process_current_fs_base,
-    .set_current_fs_base = kproc_process_set_current_fs_base,
-    .current_cpu_times = port_cpu_times,
-    .exit_current = kproc_process_exit,
-    .exit_current_signal = kproc_process_exit_signal,
-    .yield_current = kproc_process_yield_current,
-    .sleep_until_ns = kproc_process_sleep_until_ns,
-    .clone_current = kproc_process_clone_current,
-    .wait_child = kproc_process_wait_child,
-    .set_tid_address = kproc_process_set_tid_address,
-    .exit_group_current = kproc_process_exit_group_current,
-    .exec_current = user_process_exec_current,
-};
 
 static const struct ks_host_system_ops g_system_ops = {
     .monotonic_ns = port_monotonic_ns,
@@ -246,9 +186,8 @@ static const struct ks_host_log_ops g_log_ops = {
 void ks_port_init(void)
 {
     ramfs_init();
-    ks_set_memory_ops(&g_memory_ops);
+    ks_host_ops_register();
     ks_set_file_ops(&g_file_ops);
-    ks_set_task_ops(&g_task_ops);
     ks_set_system_ops(&g_system_ops);
     ks_set_log_ops(&g_log_ops);
     kb_debug_puts("ks: minimal host ops registered\n");

@@ -15,7 +15,7 @@ int user_process_run_init(void);
 void user_process_context_switch(struct kt_task *prev, struct kt_task *next);
 
 /* Resolve and exec a user image through the host filesystem. */
-int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
+int ks_host_task_exec_current(int dirfd, const char *path, uint64_t flags,
                               char *const argv[], char *const envp[],
                               void *frame);
 
