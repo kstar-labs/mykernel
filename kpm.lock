@@ -10,14 +10,14 @@ name = "x86_64-qemu-q35-multiboot1"
 arch = "x86_64"
 platform = "qemu-q35"
 boot = "multiboot1"
-config_hash = "6248187454006e6634d683c7cfe17aa98b7302011428fba6b9f306aaf75a781b"
+config_hash = "c771888962811d27aa5c695b028574f285856753fd0497d8c2a08e67180c832c"
 
 [[target]]
 name = "aarch64-qemu-virt"
 arch = "aarch64"
 platform = "qemu-virt"
 boot = "arm64-image"
-config_hash = "e04f2b36047981d0878ea3e4b7cff54b1ae92e2cbcbc11af0878b8a400f3c529"
+config_hash = "e9af4cb8fd0a98bf299bf9f01e177dbe26530db41dd66935441bba37f8ed3667"
 
 [[package]]
 name = "kb"
@@ -50,6 +50,22 @@ include = ["include"]
 build_cflags = []
 build_sources = []
 manifest_hash = "4ddf6172694e1e854e2e016fdb4d5b7ded339d2726f09c411629f122627b3b47"
+
+[[package]]
+name = "kalg"
+version = "0.1.0"
+license = "MIT"
+contract = "kalg-1"
+repository = "https://github.com/kstar-labs/kalg"
+source = "git:https://github.com/kstar-labs/kalg#12f57ef33c5343116ea2b4586bfc63d8cfcecc67"
+source_commit = "12f57ef33c5343116ea2b4586bfc63d8cfcecc67"
+source_dirty = false
+generator = ["make", "single-header"]
+generator_version = "0.1.0"
+include = ["include"]
+build_cflags = []
+build_sources = ["kpm/kalg_impl.c"]
+manifest_hash = "903995f39efc5db3b8f93773dae0a6cebc2482214afb32488fc0b84f67f65051"
 
 [[package]]
 name = "km"
@@ -152,6 +168,18 @@ sha256 = "2e6d119c3e54c1dc5bb2dbd746095d4571e68ed203fc8c580922cdf9c0819c9a"
 size = 4758
 
 [[artifact]]
+package = "kalg"
+path = "include/kalg.h"
+sha256 = "a3ca70815cff1e44519e2f0e7d875dfea7184383c00c8c62ff5274ec92a44aff"
+size = 72579
+
+[[artifact]]
+package = "kalg"
+path = "kpm/kalg_impl.c"
+sha256 = "00b43612df5a4e267f44f3d28bbbc782cf164c252ece427d54efc67dacff958f"
+size = 81
+
+[[artifact]]
 package = "km"
 path = "include/km.h"
 sha256 = "3b4aaee82dc96bab13a6ab4d427ec4eafb28c19dcc80dafbf6236846266d0f44"
@@ -231,6 +259,12 @@ size = 5281
 
 [[dependency]]
 package = "kb"
+name = "ktypes"
+constraint = "^0.1"
+resolved = "0.1.0"
+
+[[dependency]]
+package = "kalg"
 name = "ktypes"
 constraint = "^0.1"
 resolved = "0.1.0"

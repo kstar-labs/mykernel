@@ -20,3 +20,18 @@ out of mykernel rather than reintroducing a hand-written ops table.
 
 After changing host ops, run `kpm build`, `kpm doctor`, and the x86_64/AArch64 QEMU
 smoke tests. Missing required symbols must fail at link time.
+
+## kalg
+
+`kalg` is a ktypes-only data-structure library. mykernel currently uses
+`kalg_vec` for the AArch64 user VM page list in `src/user/user_vm_aarch64.c`.
+
+- Allocator: use `mykernel_kalg_allocator` from `src/core/kalg_alloc.c`; it wraps
+  `mykernel_kmalloc`/`mykernel_kfree`.
+- `mykernel_kmalloc` takes the memory lock internally. Do not call allocating
+  container operations while holding a container lock unless the lock ordering
+  is deliberate; reserve capacity first and use the non-allocating operation.
+- The adapter guarantees small-object alignment up to the km slab minimum (16
+  bytes) and page alignment for large objects; larger unsupported alignments
+  are rejected.
+- Keep fixed-storage `kalg_*_init_buffer` paths free of allocator calls.

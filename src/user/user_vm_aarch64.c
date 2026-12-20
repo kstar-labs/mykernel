@@ -3,6 +3,8 @@
 /* kproc address-space port backed by mykernel km AArch64 page tables. */
 #include "user_vm.h"
 
+#include "kalg_alloc.h"
+
 #include "kb.h"
 #include "km.h"
 #include "memory.h"
@@ -15,9 +17,7 @@ struct vm_page {
 
 struct vm_state {
     struct km_pgtable table;
-    struct vm_page *pages;
-    size_t page_count;
-    size_t page_capacity;
+    struct kalg_vec pages;
 };
 
 static void vm_destroy_state(struct vm_state *state);
@@ -96,38 +96,31 @@ static bool vm_lookup(struct km_pgtable *table, uint64_t va, bool need_read,
     return true;
 }
 
+static bool vm_state_pages_init(struct vm_state *state)
+{
+    return kalg_vec_init(&state->pages, sizeof(struct vm_page),
+                         _Alignof(struct vm_page),
+                         &mykernel_kalg_allocator) == KALG_OK;
+}
+
 static bool state_add_page(struct vm_state *state, uint64_t va, uint64_t pa)
 {
-    if (state->page_count == state->page_capacity) {
-        size_t new_capacity = state->page_capacity == 0U
-                                  ? 64U
-                                  : state->page_capacity * 2U;
-        struct vm_page *new_pages =
-            mykernel_kmalloc(new_capacity * sizeof(*new_pages));
+    struct vm_page page;
 
-        if (new_pages == NULL)
-            return false;
-        for (size_t i = 0U; i < state->page_count; i++)
-            new_pages[i] = state->pages[i];
-        if (state->pages != NULL)
-            (void)mykernel_kfree(state->pages);
-        state->pages = new_pages;
-        state->page_capacity = new_capacity;
-    }
-    state->pages[state->page_count].va = va;
-    state->pages[state->page_count].pa = pa;
-    state->page_count++;
-    return true;
+    page.va = va;
+    page.pa = pa;
+    return kalg_vec_push(&state->pages, &page) == KALG_OK;
 }
 
 static bool state_remove_page(struct vm_state *state, uint64_t va)
 {
-    for (size_t i = 0U; i < state->page_count; i++) {
-        if (state->pages[i].va == va) {
-            state->pages[i] = state->pages[state->page_count - 1U];
-            state->page_count--;
-            return true;
-        }
+    size_t count = kalg_vec_len(&state->pages);
+
+    for (size_t i = 0U; i < count; i++) {
+        const struct vm_page *page = kalg_vec_cat(&state->pages, i);
+
+        if (page->va == va)
+            return kalg_vec_remove_swap(&state->pages, i);
     }
     return false;
 }
@@ -245,8 +238,13 @@ static enum kproc_status vm_create(void **out_ctx)
     if (state == NULL)
         return KPROC_ERR_NOMEM;
     *state = (struct vm_state){ 0 };
+    if (!vm_state_pages_init(state)) {
+        (void)mykernel_kfree(state);
+        return KPROC_ERR_NOMEM;
+    }
     if (km_pgtable_alloc_root(&state->table, &km_page_format_aarch64_4k,
                               &g_vm_page_ops) != KM_OK) {
+        kalg_vec_destroy(&state->pages);
         (void)mykernel_kfree(state);
         return KPROC_ERR_NOMEM;
     }
@@ -263,12 +261,14 @@ static void vm_destroy_state(struct vm_state *state)
 {
     if (state == NULL)
         return;
-    for (size_t i = 0U; i < state->page_count; i++)
-        (void)mykernel_free_pages(state->pages[i].pa, 1U);
+    for (size_t i = 0U; i < kalg_vec_len(&state->pages); i++) {
+        const struct vm_page *page = kalg_vec_cat(&state->pages, i);
+
+        (void)mykernel_free_pages(page->pa, 1U);
+    }
     if (state->table.root_pa != 0U)
         (void)km_pgtable_destroy(&state->table, &g_vm_page_ops);
-    if (state->pages != NULL)
-        (void)mykernel_kfree(state->pages);
+    kalg_vec_destroy(&state->pages);
     (void)mykernel_kfree(state);
 }
 
@@ -284,14 +284,20 @@ static enum kproc_status vm_clone(void *ctx, void **out_ctx)
     if (child == NULL)
         return KPROC_ERR_NOMEM;
     *child = (struct vm_state){ 0 };
-    if (km_pgtable_alloc_root(&child->table, &km_page_format_aarch64_4k,
-                              &g_vm_page_ops) != KM_OK) {
+    if (!vm_state_pages_init(child)) {
         (void)mykernel_kfree(child);
         return KPROC_ERR_NOMEM;
     }
-    for (size_t i = 0U; i < parent->page_count; i++) {
-        uint64_t va = parent->pages[i].va;
-        uint64_t old_pa = parent->pages[i].pa;
+    if (km_pgtable_alloc_root(&child->table, &km_page_format_aarch64_4k,
+                              &g_vm_page_ops) != KM_OK) {
+        kalg_vec_destroy(&child->pages);
+        (void)mykernel_kfree(child);
+        return KPROC_ERR_NOMEM;
+    }
+    for (size_t i = 0U; i < kalg_vec_len(&parent->pages); i++) {
+        const struct vm_page *parent_page = kalg_vec_cat(&parent->pages, i);
+        uint64_t va = parent_page->va;
+        uint64_t old_pa = parent_page->pa;
         uint64_t new_pa;
         const uint8_t *src;
         uint8_t *dst;

@@ -15,6 +15,10 @@ name = "ktypes"
 source = "git:https://github.com/kstar-labs/ktypes#3df5d22c07de7b039c1e475f8318800bc99bf73c"
 
 [[package]]
+name = "kalg"
+source = "git:https://github.com/kstar-labs/kalg#12f57ef33c5343116ea2b4586bfc63d8cfcecc67"
+
+[[package]]
 name = "km"
 source = "git:https://github.com/kstar-labs/km#f5ceece29cc5024471fb8fe66850b101d1547a7a"
 

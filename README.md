@@ -1,11 +1,11 @@
 # mykernel
 
-这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc`）逐步实现的测试 kernel。目前可以做到：
+这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc` / `kalg`）逐步实现的测试 kernel。目前可以做到：
 
 - 从 Multiboot1 启动到高半区 x86_64 内核；AArch64 从 QEMU virt 的 raw ARM64 Image 启动到高半区内核；
 - 启动 4 个 CPU 并运行 `kt` 调度器；
 - 初始化 PMM 和 slab，并提供 `kmalloc`/`kfree`；
-- 由 `kproc` 建立用户进程地址空间、装载 ELF64、构造 Linux 初始栈并进入 ring3 / EL0；
+- 由 `kproc` 建立用户进程地址空间、装载 ELF64、构造 Linux 初始栈并进入 ring3 / EL0；AArch64 的 VM 页列表由 `kalg_vec` 管理；
 - `kproc` 持有 Linux 每进程状态（signal/futex/task policy/credentials/process groups）、fd 表、文件对象引用和用户区 mmap/mremap；
 - 通过 `ks` 分发 Linux syscall；
 - 提供只读 ramfs（作为 host 文件对象和业务实现）；
@@ -41,7 +41,7 @@ boot
 仓库已经包含构建所需的 `.kpm/vendor/` 生成头；不需要先执行 `kpm sync`。默认 target 是
 `x86_64-qemu-q35-multiboot1`；AArch64 target 名为 `aarch64-qemu-virt`。
 
-`kb`、`km`、`kt`、`kproc`、`ks` 的单头实现单元由各自 package 的 `[build].sources`
+`kb`、`km`、`kt`、`kproc`、`ks`、`kalg` 的单头实现单元由各自 package 的 `[build].sources`
 提供。`kpm sync` 会把它们 stage 到 `.kpm/vendor/<package>/kpm/`，构建时自动加入依赖
 该包的 compile group，因此源码树中不再保存 `*_impl.c`。`ks` 的实现源仍依赖 mykernel
 提供的 `src/host/ks_shim.h`。
@@ -188,7 +188,7 @@ aarch64-usertest-ok
 src/main.c                  内核入口
 src/arch/                   x86_64 与 AArch64 架构入口、trap/CPU/SMP/中断控制器
 src/arch/aarch64/           AArch64 向量、GICv3、初始用户态入口等
-src/core/                   内存、串口、backtrace 等核心服务
+src/core/                   内存、串口、backtrace 和 kalg allocator 适配
 src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
 src/fs/                     ramfs 文件对象和文件业务实现
 src/host/                   kb/km/kt/ks host ports 和注册
@@ -199,7 +199,7 @@ user_test/                  嵌入式测试 ELF 的小程序（x86_64 与 AArch6
 assets/busybox-x86_64       静态 x86_64 BusyBox 镜像
 assets/busybox-aarch64      静态 AArch64 BusyBox 镜像
 third_party/busybox/        BusyBox 源码与构建配置
-.kpm/vendor/                KPM 生成的 k* 单头文件（已 vendored，含 kproc）
+.kpm/vendor/                KPM 生成的 k* 单头文件（已 vendored，含 kproc、kalg）
 ```
 
 ## 已知限制
@@ -225,7 +225,7 @@ third_party/busybox/        BusyBox 源码与构建配置
 ## 第三方组件
 
 - BusyBox 1.37.0（x86_64 与 AArch64 静态镜像）：GPLv2；见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc` 生成头：请查看各自
+- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc`、`kalg` 生成头：请查看各自
   上游仓库的许可证和源码。
 
 ## License
@@ -241,3 +241,4 @@ third_party/busybox/        BusyBox 源码与构建配置
 - [kt](https://github.com/kstar-labs/kt)
 - [ks](https://github.com/kstar-labs/ks)
 - [kproc](https://github.com/kstar-labs/kproc)
+- [kalg](https://github.com/kstar-labs/kalg)
