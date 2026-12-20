@@ -12,7 +12,11 @@
 #define MEMORY_ARENA_SIZE      (256U * 1024U)
 #define MEMORY_SLAB_ARENA_SIZE (128U * 1024U)
 #define MEMORY_LOW_LIMIT       (1ULL << 20)   /* low 1 MiB: firmware / Multiboot data */
+#if defined(__aarch64__)
+#define MEMORY_IDENTITY_LIMIT  (1ULL << 31)   /* QEMU virt RAM starts at 0x40000000 */
+#else
 #define MEMORY_IDENTITY_LIMIT  (1ULL << 30)   /* kb initial 0..1 GiB identity map */
+#endif
 
 extern char _skernel[];
 extern char _ebss[];
@@ -28,16 +32,31 @@ static uint64_t memory_lock_irq(void)
 {
     uint64_t flags;
 
+#if defined(__aarch64__)
+    __asm__ volatile("mrs %0, daif\n"
+                     "msr daifset, #2\n"
+                     : "=r"(flags) : : "memory");
+#else
     __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
-    while (__atomic_exchange_n(&g_memory_lock, 1U, __ATOMIC_ACQUIRE) != 0U)
+#endif
+    while (__atomic_exchange_n(&g_memory_lock, 1U, __ATOMIC_ACQUIRE) != 0U) {
+#if defined(__aarch64__)
+        __asm__ volatile("yield" ::: "memory");
+#else
         __asm__ volatile("pause");
+#endif
+    }
     return flags;
 }
 
 static void memory_unlock_irq(uint64_t flags)
 {
     __atomic_store_n(&g_memory_lock, 0U, __ATOMIC_RELEASE);
+#if defined(__aarch64__)
+    __asm__ volatile("msr daif, %0" : : "r"(flags) : "memory");
+#else
     __asm__ volatile("pushq %0; popfq" : : "r"(flags) : "memory", "cc");
+#endif
 }
 
 uint64_t mykernel_alloc_pages(size_t pages)
@@ -191,7 +210,7 @@ void memory_init(const struct kb_boot_info *boot)
 
     usable_count = memory_collect_usable(boot, usable, KM_ARRAY_SIZE(usable));
     if (usable_count == 0U) {
-        kb_debug_puts("memory: no usable range below 1 GiB\n");
+        kb_debug_puts("memory: no usable range in the direct map\n");
         kb_system_poweroff();
     }
 

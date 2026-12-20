@@ -2,7 +2,7 @@
 
 ## BusyBox 1.37.0
 
-- Binary: `assets/busybox-x86_64`
+- Binaries: `assets/busybox-x86_64`, `assets/busybox-aarch64`
 - Source: `third_party/busybox/busybox-1.37.0.tar.bz2`
 - Configuration: `third_party/busybox/busybox-1.37.0-standalone.config`
 - License: GNU General Public License version 2

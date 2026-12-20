@@ -6,7 +6,9 @@ extern char user_elf_end[];
 #include "cpu.h"
 #include "ks_port.h"
 #include "kt_demo.h"
+#if defined(__x86_64__)
 #include "tss.h"
+#endif
 
 /* Keep file-backed .data non-empty for QEMU's Multiboot loader. */
 static volatile uint32_t g_data_marker = 0x48454C4CU;
@@ -23,14 +25,16 @@ void kb_payload_entry(const struct kb_boot_info *boot)
         kb_system_poweroff();
     }
     kb_debug_puts("mykernel: kb boot ok\n");
-    mykernel_cpu_enable_sse();
+    mykernel_arch_early_init();
     kb_debug_puts("elf: embedded test image bytes=");
     kb_debug_hex64((uint64_t)(user_elf_end - user_elf_start));
     kb_debug_puts("\n");
     memory_init(boot);
     kb_debug_puts("mykernel: memory init complete\n");
+#if defined(__x86_64__)
     tss_init();
     tss_set_rsp0((uintptr_t)kb_x86_64_boot_stack_top);
+#endif
     ks_port_init();
     mykernel_kt_start(boot);
     kb_debug_puts("mykernel: unexpected kt return\n");

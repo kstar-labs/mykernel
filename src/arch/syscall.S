@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /*
  * Minimal SYSCALL entry.  The user-space test uses a fixed BSP kernel stack
  * top; the C dispatcher can modify the trap frame, and iretq returns to CPL3
@@ -63,4 +64,6 @@ mykernel_syscall_entry:
     iretq
 .size mykernel_syscall_entry, . - mykernel_syscall_entry
 
+
+#endif /* __x86_64__ */
 .section .note.GNU-stack, "", @progbits

@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /*
  * x86_64 trap entry stubs. The frame layout must match struct trap_frame.
  */
@@ -91,4 +92,6 @@ isr_common:
     addq $16, %rsp
     iretq
 
+
+#endif /* __x86_64__ */
 .section .note.GNU-stack, "", @progbits

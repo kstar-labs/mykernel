@@ -1,0 +1,106 @@
+# AArch64 QEMU virt target. kb loads the raw ARM64 Image and passes through
+# aarch64 boot state; mykernel runs with a high-half kernel (TTBR1) and EL0
+# user address spaces in TTBR0.
+[target]
+name = "aarch64-qemu-virt"
+arch = "aarch64"
+platform = "qemu-virt"
+boot = "arm64-image"
+
+[config]
+SMP = "4"
+KB_LOAD_BASE = "0x40080000"
+KB_VMA_OFFSET = "0xffff000000000000"
+
+[toolchain]
+cc = "aarch64-linux-gnu-gcc"
+ar = "aarch64-linux-gnu-ar"
+objcopy = "aarch64-linux-gnu-objcopy"
+
+[[compile_profile]]
+name = "kernel_aarch64"
+cflags = [
+  "-std=gnu11", "-O2", "-g", "-Wall", "-Wextra", "-Werror",
+  "-ffreestanding", "-fno-builtin", "-fno-tree-loop-distribute-patterns",
+  "-fno-stack-protector", "-fno-stack-clash-protection", "-fno-common",
+  "-fno-pic", "-fno-pie", "-mgeneral-regs-only",
+  "-march=armv8-a", "-mno-outline-atomics", "-ffixed-x18",
+  "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-nostdinc",
+  "-fno-omit-frame-pointer",
+  "-DKB_CONFIG_DEBUG=1", "-DKB_CONFIG_CPU_COUNT=$(SMP)",
+  "-DKB_CONFIG_AARCH64_GICV3=1",
+  # kb_debug uses console_base directly; use the high MMIO alias so debug
+  # output remains valid while a user process has its own TTBR0 page table.
+  "-DKB_CONFIG_AARCH64_DEBUG_UART_BASE=0xffff000009000000",
+  "-DKT_CONFIG_SMP_CPUS=$(SMP)", "-DKT_CONFIG_ENABLE_LOG=0",
+  "-DKT_CONFIG_ENABLE_LATENCY=0", "-DKT_CONFIG_ENABLE_BUILTIN_CPU_PORT=1",
+  "-DKS_ENABLE_PROC_CREATE=1", "-DKS_ENABLE_EXEC=1",
+  "-MMD", "-MP",
+]
+
+[[compile_profile]]
+name = "user_aarch64"
+cflags = [
+  "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
+  "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+  "-fno-pic", "-fno-pie", "-march=armv8-a", "-mno-outline-atomics",
+  "-ffixed-x18", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+  "-nostdinc",
+]
+
+[[compile_group]]
+name = "user_aarch64"
+sources = ["user_test/aarch64"]
+profile = "user_aarch64"
+
+[[link_target]]
+name = "user_test_aarch64"
+inputs = ["user_aarch64"]
+ldflags = [
+  "-nostdlib", "-nostartfiles", "-nodefaultlibs", "-no-pie",
+  "-Wl,-e,_start",
+  "-Wl,-z,max-page-size=0x1000", "-Wl,--build-id=none",
+  "-Wl,--no-warn-rwx-segments",
+]
+linker_script = "user_test/aarch64/link.ld"
+output = "build/user-test-aarch64.elf"
+format = "elf"
+
+[[compile_group]]
+name = "hello_aarch64"
+sources = ["src"]
+deps = ["kb", "km", "kt", "ks", "kproc"]
+needs = ["user_test_aarch64"]
+profile = "kernel_aarch64"
+include = [
+  "src",
+  "src/arch",
+  "src/arch/aarch64",
+  "src/core",
+  "src/embed",
+  "src/fs",
+  "src/host",
+  "src/user",
+]
+
+[[link_target]]
+name = "hello_aarch64"
+inputs = ["hello_aarch64"]
+ldflags = [
+  "-nostdlib", "-nostartfiles", "-nodefaultlibs", "-no-pie",
+  "-Wl,-z,max-page-size=0x1000", "-Wl,--build-id=none",
+  "-Wl,--no-warn-rwx-segments",
+  "-Wl,--defsym=KB_LOAD_BASE=$(KB_LOAD_BASE)",
+  "-Wl,--defsym=KB_VMA_OFFSET=$(KB_VMA_OFFSET)",
+]
+linker_script = "linker/aarch64-qemu-virt-image.ld"
+output = "build/aarch64-hello.bin"
+format = "binary"
+
+[commands]
+run = [
+  "qemu-system-aarch64", "-machine", "virt,gic-version=3",
+  "-cpu", "cortex-a53", "-accel", "tcg", "-smp", "4", "-m", "256M",
+  "-display", "none", "-monitor", "none", "-no-reboot",
+  "-serial", "stdio", "-kernel", "build/aarch64-hello.bin",
+]

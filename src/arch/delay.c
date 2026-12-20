@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /* PIT channel-2 busy-wait delay used by early startup and LAPIC calibration. */
 #include "delay.h"
 
@@ -61,3 +62,5 @@ void mykernel_delay_ms(uint32_t ms)
     while (ms-- > 0U)
         mykernel_delay_us(1000U);
 }
+
+#endif /* __x86_64__ */

@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /*
  * x86_64 kt context switch and new-task trampoline.
  * Only SysV callee-saved GPRs and RSP are preserved; trap frames handle IRQ
@@ -45,4 +46,6 @@ kt_task_entry_trampoline:
     jmp 2b
 .size kt_task_entry_trampoline, . - kt_task_entry_trampoline
 
+
+#endif /* __x86_64__ */
 .section .note.GNU-stack, "", @progbits

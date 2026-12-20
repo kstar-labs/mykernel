@@ -2,10 +2,10 @@
 
 这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc`）逐步实现的测试 kernel。目前可以做到：
 
-- 从 Multiboot1 启动到高半区 x86_64 内核；
+- 从 Multiboot1 启动到高半区 x86_64 内核；AArch64 从 QEMU virt 的 raw ARM64 Image 启动到高半区内核；
 - 启动 4 个 CPU 并运行 `kt` 调度器；
 - 初始化 PMM 和 slab，并提供 `kmalloc`/`kfree`；
-- 由 `kproc` 建立用户进程地址空间、装载 ELF64、构造 Linux 初始栈并进入 ring3；
+- 由 `kproc` 建立用户进程地址空间、装载 ELF64、构造 Linux 初始栈并进入 ring3 / EL0；
 - `kproc` 持有 Linux 每进程状态（signal/futex/task policy/credentials/process groups）、fd 表、文件对象引用和用户区 mmap/mremap；
 - 通过 `ks` 分发 Linux syscall；
 - 提供只读 ramfs（作为 host 文件对象和业务实现）；
@@ -21,7 +21,7 @@ boot
   -> PMM / slab
   -> kproc process / address space / ELF / Linux initial stack
   -> kproc Linux state + fd table + file mmap/mremap
-  -> ring3 + SYSCALL
+  -> ring3/EL0 + SYSCALL/SVC
   -> ks Linux syscall dispatcher
   -> kproc fork/exec/wait + kt tasks
   -> minimal ramfs
@@ -32,15 +32,23 @@ boot
 
 需要：
 
-- Linux x86_64 主机
+- Linux 主机
 - `kpm` 构建工具：https://github.com/kstar-labs/kpm
-- QEMU（目标默认运行 `qemu-system-x86_64`）
+- QEMU；x86_64 target 使用 `qemu-system-x86_64`，AArch64 target 使用 `qemu-system-aarch64`
+- 使用 AArch64 target 时需要 `aarch64-linux-gnu-gcc`、`aarch64-linux-gnu-ar` 和
+  `aarch64-linux-gnu-objcopy`
 
-仓库已经包含构建所需的 `.kpm/vendor/` 生成头；不需要先执行 `kpm sync`。
+仓库已经包含构建所需的 `.kpm/vendor/` 生成头；不需要先执行 `kpm sync`。默认 target 是
+`x86_64-qemu-q35-multiboot1`；AArch64 target 名为 `aarch64-qemu-virt`。
 
 ```sh
+# x86_64
 kpm build
 kpm run
+
+# AArch64
+kpm build --target aarch64-qemu-virt
+kpm run --target aarch64-qemu-virt
 ```
 
 启动后会在串口得到 BusyBox shell：
@@ -112,25 +120,43 @@ done
 ks: user exit status=0x0000000000000000
 ```
 
+AArch64 target 的串口输出示例（节选）：
+
+```text
+kb: aarch64 entry boot_el=0x0000000000000001 current_el=0x0000000000000001 vhe=0x0000000000000000 dtb=0x0000000048000000
+kb: platform=qemu-virt cpu_count=0x0000000000000004 memory_regions=0x0000000000000001
+kb: handoff -> kb_payload_entry
+mykernel: kb boot ok
+memory: km 0.3.0
+syscall: AArch64 EL0 vector ready
+kt: time source=cntpct highres=0x0000000000000001 oneshot=0x0000000000000001
+smp: all APs ready
+kt: workers joined, cpu mask=0x000000000000000f
+kt: entering embedded user ELF
+~ # /bin/usertest
+aarch64-usertest-ok
+```
+
 ## 当前能力
 
-- x86_64，Multiboot1，QEMU q35，4 个 CPU。
-- 内核迁移到高半区，用户地址空间拥有独立低地址页表。
-- `kb` 引导、AP bring-up、LAPIC/IOAPIC 基础支持。
+- x86_64，Multiboot1，QEMU q35，4 个 CPU；AArch64，QEMU virt raw ARM64 Image，GICv3，4 个 CPU。
+- 内核迁移到高半区；用户地址空间拥有独立低地址页表（AArch64 使用 TTBR0/TTBR1）。
+- `kb` 引导、AP bring-up；x86_64 支持 LAPIC/IOAPIC，AArch64 支持 GICv3。
 - `km` bitmap PMM，以及基于 PMM 的 slab/kmalloc。
-- `kt` 调度器、每 CPU idle、timer、任务上下文切换和 IPI。
-- BSP TSS、ring3 入口、trap/exception 分发。
-- `SYSCALL` 入口，使用 `iretq` 返回用户态。
-- `ks` Linux syscall 分发，以及用户指针 copy/check。
+- `kt` 调度器、每 CPU idle、timer、任务上下文切换和 IPI；AArch64 使用 ARM Generic Timer。
+- x86_64 支持 BSP TSS、ring3 入口和 trap/exception 分发；AArch64 支持 EL1 异常向量、EL0/SVC 和完整 FP/SIMD 现场保存。
+- x86_64 使用 `SYSCALL`/`iretq`；AArch64 使用 EL0 sync vector 和 `eret`。
+- `ks` Linux syscall 分发，以及用户指针 copy/check；AArch64 使用 AArch64 syscall 号和 ABI 帧。
 - `kproc` 提供 ELF64 `ET_EXEC` 装载、Linux 风格初始栈（argc/argv/envp/auxv）、
   `brk`/匿名及文件 `mmap`/`mprotect`/`mremap`、Linux 每进程状态、fd 表、进程对象
   和 `fork`/`exec`/`wait`/`exit`。
 - 只读 ramfs：`/`、`/bin`、`/dev`、`/etc`、`/hello`、`/mnt` 等；
   `/etc/passwd`、`/etc/group` 提供 root 用户信息。
-- BusyBox 1.37.0 静态镜像，使用 standalone shell；内嵌 83 个 applet，
-  全部以 `/bin/<applet>` 形式暴露。
+- BusyBox 1.37.0 静态镜像（x86_64 和 AArch64 各一份），使用 standalone shell；
+  内嵌 83 个 applet，全部以 `/bin/<applet>` 形式暴露。
 - 用户进程通过 `kproc_process` 管理，`kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）
-  只负责调度绑定；任务切换时同步用户页表、TSS 内核栈和 FS base。signal、futex、
+  只负责调度绑定；任务切换时同步用户页表、TSS 内核栈（x86_64）和 FS base/TLS（AArch64
+  使用 TPIDR_EL0）。signal、futex、
   task policy、credentials、process groups、fd 表和 clear_child_tid 都由 `kproc`
   持有。
 - `fork`/`exec`/`wait` 经 `kproc` 与 `ks` host ops 实现；`kproc` 负责地址空间克隆、
@@ -141,22 +167,25 @@ ks: user exit status=0x0000000000000000
 - `ks` 的 host task ops 大多数直接指向 `kproc` 函数，mykernel 只剩 `exec_current`、
   CPU 时间等少量 host glue。
 - 交互式命令：`ls`、`cat`、`grep`、`sed`、`awk`、`seq`、`wc`、`whoami`、`vi`、`exit` 等。
-- BSP 已启用 `EFER.NXE`，用户页权限来自 `kproc` 的 ELF/栈/内存策略。
+- x86_64 BSP 已启用 `EFER.NXE`；AArch64 使用 4 KiB 页和 TTBR0/TTBR1 分离。用户页权限
+  来自 `kproc` 的 ELF/栈/内存策略。
 
 ## 目录结构
 
 ```text
 src/main.c                  内核入口
-src/arch/                   x86_64 架构入口、IDT/trap/TSS/CPU/SMP/LAPIC
+src/arch/                   x86_64 与 AArch64 架构入口、trap/CPU/SMP/中断控制器
+src/arch/aarch64/           AArch64 向量、GICv3、初始用户态入口等
 src/core/                   内存、串口、backtrace 等核心服务
 src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
 src/fs/                     ramfs 文件对象和文件业务实现
 src/host/                   kb/km/kt/ks host ports 和注册
 src/user/                   kproc host port（页表/任务/镜像装载 glue）和用户模式入口
 targets/                    KPM target 构建图
-linker/                     x86_64 内核链接脚本
-user_test/                  嵌入式测试 ELF 的小程序
+linker/                     x86_64 与 AArch64 内核链接脚本
+user_test/                  嵌入式测试 ELF 的小程序（x86_64 与 AArch64）
 assets/busybox-x86_64       静态 x86_64 BusyBox 镜像
+assets/busybox-aarch64      静态 AArch64 BusyBox 镜像
 third_party/busybox/        BusyBox 源码与构建配置
 .kpm/vendor/                KPM 生成的 k* 单头文件（已 vendored，含 kproc）
 ```
@@ -164,7 +193,10 @@ third_party/busybox/        BusyBox 源码与构建配置
 ## 已知限制
 
 - 当前实现是教学/演示性质，不是生产内核。
-- 用户任务目前只支持 CPU0（BSP 启用 `EFER.NXE`）；`CLONE_VM` 线程和跨 CPU 用户任务尚未实现。
+- 用户任务目前只支持 CPU0；`CLONE_VM` 线程和跨 CPU 用户任务尚未实现。
+- AArch64 目前只支持 QEMU virt、EL1、GICv3、4 KiB 页和内置设备地址；不支持其它板卡、
+  EL2/VHE、DTS 解析或 64 KiB 页。
+- AArch64 的基础信号帧和 `rt_sigreturn` 路径已接入，但 `SA_RESTART` 重启语义尚未实现。
 - 后台任务和作业控制尚未实现；前台 `fork`/`exec`、管道和多子进程 `wait` 可用。
 - `execve` 目前从 ramfs 加载嵌入的 BusyBox 镜像（`/proc/self/exe` 和 `/bin/*`
   路径），还不支持任意 ELF。
@@ -180,7 +212,7 @@ third_party/busybox/        BusyBox 源码与构建配置
 
 ## 第三方组件
 
-- BusyBox 1.37.0：GPLv2；见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- BusyBox 1.37.0（x86_64 与 AArch64 静态镜像）：GPLv2；见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc` 生成头：请查看各自
   上游仓库的许可证和源码。
 

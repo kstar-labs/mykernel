@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /* Minimal IDT and trap dispatch for mykernel's kt port. */
 #include "idt.h"
 
@@ -153,3 +154,5 @@ void trap_return_check(struct trap_frame *frame)
         return;
     kt_sched_schedule();
 }
+
+#endif /* __x86_64__ */

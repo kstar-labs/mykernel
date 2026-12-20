@@ -5,7 +5,11 @@
 
 #define BACKTRACE_MAX_FRAMES 16U
 #define BACKTRACE_MIN_ADDR   0x100000ULL
+#if defined(__aarch64__)
+#define BACKTRACE_MAX_ADDR   (1ULL << 32)
+#else
 #define BACKTRACE_MAX_ADDR   (1ULL << 30)
+#endif
 
 extern char __kb_vma_offset[];
 

@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /* Minimal x86_64 BSP TSS for ring3 privilege transitions. */
 #include "tss.h"
 
@@ -66,3 +67,5 @@ void tss_set_rsp0(uintptr_t rsp0)
 {
     g_bsp_tss.rsp0 = (uint64_t)rsp0;
 }
+
+#endif /* __x86_64__ */

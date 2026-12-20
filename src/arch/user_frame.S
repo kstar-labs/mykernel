@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /*
  * Enter ring3 from an existing trap frame on a fresh kernel stack.
  * rdi = struct trap_frame *, rsi = user root CR3, rdx = kernel stack top.
@@ -38,4 +39,6 @@ mykernel_enter_user_frame:
     iretq
 .size mykernel_enter_user_frame, . - mykernel_enter_user_frame
 
+
+#endif /* __x86_64__ */
 .section .note.GNU-stack, "", @progbits

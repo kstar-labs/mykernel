@@ -16,10 +16,12 @@
  * Linux per-process state types; put both include directories on the
  * compiler search path.
  *
- * The release is x86_64 host-backed mode. The host supplies the host ops
- * in ks_host.h and typically calls ks_handler(trap_frame_t *)
- * from its syscall entry. The default prelude provides the x86_64
- * trap_frame_t; define KS_HOST_SHIM to supply your own.
+ * This host-backed header supports x86_64 and AArch64. The host supplies
+ * the host ops in ks_host.h and typically calls ks_handler(trap_frame_t *)
+ * from its syscall entry. The default prelude selects the architecture
+ * from the compiler and provides the matching trap_frame_t; define
+ * KS_HOST_SHIM to supply your own architecture headers, NUM_REGS and
+ * trap_frame_t.
  *
  * No libc is required if the host provides memcpy/memset/strlen, or if
  * KS_PROVIDE_STRING is set to 1 in the implementation unit.
@@ -61,41 +63,93 @@
  * portability prelude
  * ========================================================================== */
 /*
- * Default x86_64 portability shim for the ks STB header.
+ * Default portability shim for the ks STB header.
  *
  * Base scalar types, limits and type helpers come from ktypes.h, which is a
  * compile-time dependency of ks. Linux signal/policy state types come from
- * kproc.h. This prelude still supplies x86_64
- * architecture selection and, unless KS_HOST_SHIM is defined, a default
- * trap_frame_t.
+ * kproc.h. This prelude selects x86_64 or AArch64 from the compiler target
+ * (or from a host-provided ARCH_* value) and, unless KS_HOST_SHIM is defined,
+ * supplies the default NUM_REGS and trap_frame_t for the selected
+ * architecture.
  *
  * Advanced use: define KS_HOST_SHIM before including ks.h if the host already
- * provides architecture selection and trap_frame_t. ktypes must still be
- * available on the include path. Only x86_64 is supported by this
- * single-header release because the embedded syscall ABI is x86_64.
+ * provides architecture selection, NUM_REGS and trap_frame_t. ktypes.h and
+ * kproc.h must still be available on the include path.
  */
 #include "ktypes.h"
 #include "kproc.h"
 
-#ifndef KS_HOST_SHIM
-
+/* Host definitions win; otherwise infer the architecture from the compiler. */
 #ifndef ARCH_X86_64
 #if defined(__x86_64__)
 #define ARCH_X86_64 1
 #else
-#error "ks STB single header currently supports x86_64 only"
+#define ARCH_X86_64 0
 #endif
 #endif
 #ifndef ARCH_AARCH64
+#if defined(__aarch64__)
+#define ARCH_AARCH64 1
+#else
 #define ARCH_AARCH64 0
+#endif
 #endif
 #ifndef ARCH_RISCV64
 #define ARCH_RISCV64 0
 #endif
 
-#if !ARCH_X86_64 || ARCH_AARCH64 || ARCH_RISCV64
-#error "ks STB single header currently supports x86_64 only"
+#if (ARCH_X86_64 + ARCH_AARCH64 + ARCH_RISCV64) != 1
+#error "ks STB single header requires exactly one of ARCH_X86_64 or ARCH_AARCH64"
 #endif
+#if ARCH_RISCV64
+#error "ks STB single header supports x86_64 and AArch64 only"
+#endif
+
+#ifndef KS_HOST_SHIM
+
+#if ARCH_AARCH64
+
+#define NUM_REGS 31
+
+/*
+   Layout matches avatar-next include/arch/aarch64/exception.h
+   (TRAP_FRAME_SIZE = 816); the comment above each field records its offset
+   as used by the AArch64 exception entry/restore assembly.
+*/
+typedef struct {
+    uint64_t r[NUM_REGS]; /* x0..x30, offset 0 */
+    uint64_t usp;         /* offset 248 */
+    uint64_t elr;         /* offset 256 */
+    uint64_t spsr;        /* offset 264 */
+    uint64_t tpidr_el0;   /* offset 272 */
+    uint64_t fp_pad;      /* offset 280, aligns q[] to 16 bytes */
+    __uint128_t q[32];    /* q0..q31, offset 288 */
+    uint64_t fpcr;        /* offset 800 */
+    uint64_t fpsr;        /* offset 808 */
+} trap_frame_t;
+
+#define TRAP_FRAME_SIZE 816
+
+_Static_assert(sizeof(trap_frame_t) == TRAP_FRAME_SIZE,
+               "AArch64 trap_frame_t must match TRAP_FRAME_SIZE");
+_Static_assert(sizeof(trap_frame_t) % 16U == 0U,
+               "AArch64 trap_frame_t must be 16-byte aligned in size");
+_Static_assert(__builtin_offsetof(trap_frame_t, usp) == 248U,
+               "AArch64 trap_frame_t usp offset");
+_Static_assert(__builtin_offsetof(trap_frame_t, elr) == 256U,
+               "AArch64 trap_frame_t elr offset");
+_Static_assert(__builtin_offsetof(trap_frame_t, spsr) == 264U,
+               "AArch64 trap_frame_t spsr offset");
+_Static_assert(__builtin_offsetof(trap_frame_t, tpidr_el0) == 272U,
+               "AArch64 trap_frame_t tpidr_el0 offset");
+_Static_assert(__builtin_offsetof(trap_frame_t, q) == 288U,
+               "AArch64 trap_frame_t q offset");
+_Static_assert(__builtin_offsetof(trap_frame_t, fpcr) == 800U,
+               "AArch64 trap_frame_t fpcr offset");
+_Static_assert(__builtin_offsetof(trap_frame_t, fpsr) == 808U,
+               "AArch64 trap_frame_t fpsr offset");
+
+#else /* ARCH_X86_64 */
 
 struct trap_frame {
     uint64_t r15;
@@ -124,27 +178,25 @@ struct trap_frame {
 
 typedef struct trap_frame trap_frame_t;
 
+#endif /* ARCH_AARCH64 */
+
 static inline bool arch_trap_frame_from_user(const void *frame_ptr)
 {
     const trap_frame_t *frame = (const trap_frame_t *)frame_ptr;
 
+#if ARCH_AARCH64
+    return (frame->spsr & 0xfUL) == 0U; /* EL0t */
+#else
     return (frame->cs & 3U) == 3U;
+#endif
 }
 
 #else /* KS_HOST_SHIM */
 
-#if !defined(ARCH_X86_64)
-#error "ks STB single header currently supports x86_64 only"
-#endif
-#ifndef ARCH_AARCH64
-#define ARCH_AARCH64 0
-#endif
-#ifndef ARCH_RISCV64
-#define ARCH_RISCV64 0
-#endif
-#if !ARCH_X86_64 || ARCH_AARCH64 || ARCH_RISCV64
-#error "ks STB single header currently supports x86_64 only"
-#endif
+/*
+   The host provides trap_frame_t, NUM_REGS and architecture headers before
+   including ks.h. ks only keeps the selected ARCH_* macro consistent.
+*/
 
 #endif /* KS_HOST_SHIM */
 
@@ -216,6 +268,152 @@ static inline bool arch_trap_frame_from_user(const void *frame_ptr)
 
 
 /* ============================================================================
+ * public declarations: include/arch/aarch64/ks_abi.h
+ * ========================================================================== */
+
+/*
+   SPDX-License-Identifier: MIT
+
+   Copyright (c) 2026 Avatar OS project
+*/
+
+#ifndef AARCH64_KS_ABI_H
+#define AARCH64_KS_ABI_H
+
+#if ARCH_AARCH64
+
+static inline uint64_t ks_abi_nr(const trap_frame_t *frame)
+{
+    return frame->r[8]; /* x8 = syscall number */
+}
+
+static inline uint64_t ks_abi_arg(const trap_frame_t *frame, int idx)
+{
+    return (idx >= 0 && idx < 6) ? frame->r[idx] : 0;
+}
+
+static inline void ks_abi_set_ret(trap_frame_t *frame, uint64_t ret)
+{
+    frame->r[0] = ret; /* x0 = return value */
+}
+
+static inline uint64_t ks_abi_ret(const trap_frame_t *frame)
+{
+    return frame->r[0];
+}
+
+static inline uint64_t ks_abi_ip(const trap_frame_t *frame)
+{
+    return frame->elr;
+}
+
+static inline uint64_t ks_abi_user_sp(const trap_frame_t *frame)
+{
+    return frame->usp;
+}
+
+/*
+   ks_abi_reset_frame_for_exec - execve 成功后把 trap frame 重置成
+   新程序的初始用户现场
+
+   从 syscall 返回时会整体恢复 trap frame，所以原地 exec 只需要改这里：
+   入口、栈、通用寄存器、TLS、FP/SIMD 状态全部换成"刚 exec 的新进程"。
+   SPSR 用 EL0t + IRQ 使能，与 arch_switch_to_user 首次进入保持一致。
+*/
+static inline void ks_abi_reset_frame_for_exec(trap_frame_t *frame, uint64_t entry, uint64_t sp)
+{
+    for (int i = 0; i < NUM_REGS; i++)
+        frame->r[i] = 0;
+    frame->usp = sp;
+    frame->elr = entry;
+    frame->spsr = 0x340;  /* EL0t, IRQ 使能 */
+    frame->tpidr_el0 = 0; /* exec 不继承 TLS */
+    frame->fp_pad = 0;
+    for (int i = 0; i < 32; i++)
+        frame->q[i] = 0;
+    frame->fpcr = 0;
+    frame->fpsr = 0;
+}
+
+#endif /* ARCH_AARCH64 */
+
+#endif /* AARCH64_KS_ABI_H */
+
+
+/* ============================================================================
+ * public declarations: include/arch/riscv64/ks_abi.h
+ * ========================================================================== */
+
+/*
+   SPDX-License-Identifier: MIT
+
+   Copyright (c) 2026 Avatar OS project
+*/
+
+#ifndef RISCV64_KS_ABI_H
+#define RISCV64_KS_ABI_H
+
+#if ARCH_RISCV64
+
+static inline uint64_t ks_abi_nr(const trap_frame_t *frame)
+{
+    return frame->x[17]; /* a7 = syscall number */
+}
+
+static inline uint64_t ks_abi_arg(const trap_frame_t *frame, int idx)
+{
+    return (idx >= 0 && idx < 6) ? frame->x[10 + idx] : 0; /* a0..a5 */
+}
+
+static inline void ks_abi_set_ret(trap_frame_t *frame, uint64_t ret)
+{
+    frame->x[10] = ret; /* a0 = return value */
+}
+
+static inline uint64_t ks_abi_ret(const trap_frame_t *frame)
+{
+    return frame->x[10];
+}
+
+static inline uint64_t ks_abi_ip(const trap_frame_t *frame)
+{
+    return frame->sepc;
+}
+
+static inline uint64_t ks_abi_user_sp(const trap_frame_t *frame)
+{
+    return frame->x[2]; /* sp */
+}
+
+/*
+   ks_abi_reset_frame_for_exec - execve 成功后把 trap frame 重置成
+   新程序的初始用户现场
+
+   返回路径是一条普通 sret，所以这里必须自己把 sstatus 摆成"返回 U 模式、
+   SPIE=1、SIE=0"，与 arch_switch_to_user 的处理保持一致；FP 状态清零，
+   tp 也清零(exec 不继承 TLS)。x0 随后会被 syscall 返回值的回填覆盖
+   （值为 0，新程序不依赖它）。
+*/
+static inline void ks_abi_reset_frame_for_exec(trap_frame_t *frame, uint64_t entry, uint64_t sp)
+{
+    for (int i = 0; i < 32; i++)
+        frame->x[i] = 0;
+    frame->x[2] = sp;
+    frame->sepc = entry;
+    frame->scause = 0;
+    frame->stval = 0;
+    frame->sstatus = (frame->sstatus & ~0x102ULL) | (1ULL << 23) | (1ULL << 5);
+    for (int i = 0; i < 32; i++)
+        frame->f[i] = 0;
+    frame->fcsr = 0;
+}
+
+#endif /* ARCH_RISCV64 */
+
+#endif /* RISCV64_KS_ABI_H */
+
+
+/* ============================================================================
  * public declarations: include/arch/x86_64/ks_abi.h
  * ========================================================================== */
 
@@ -228,6 +426,7 @@ static inline bool arch_trap_frame_from_user(const void *frame_ptr)
 #ifndef X86_64_KS_ABI_H
 #define X86_64_KS_ABI_H
 
+#if ARCH_X86_64
 
 static inline uint64_t ks_abi_nr(const trap_frame_t *frame)
 {
@@ -257,6 +456,11 @@ static inline uint64_t ks_abi_arg(const trap_frame_t *frame, int idx)
 static inline void ks_abi_set_ret(trap_frame_t *frame, uint64_t ret)
 {
     frame->rax = ret;
+}
+
+static inline uint64_t ks_abi_ret(const trap_frame_t *frame)
+{
+    return frame->rax;
 }
 
 static inline uint64_t ks_abi_ip(const trap_frame_t *frame)
@@ -299,6 +503,8 @@ static inline void ks_abi_reset_frame_for_exec(trap_frame_t *frame, uint64_t ent
     frame->rsp = sp;
 }
 
+#endif /* ARCH_X86_64 */
+
 #endif /* X86_64_KS_ABI_H */
 
 
@@ -323,12 +529,11 @@ static inline void ks_abi_reset_frame_for_exec(trap_frame_t *frame, uint64_t ent
 */
 
 
-#if ARCH_AARCH64
-#elif ARCH_RISCV64
-#elif ARCH_X86_64
-#else
-#error "Unsupported architecture for syscall ABI"
-#endif
+/*
+   Each architecture shim is self-guarded by its ARCH_* macro, so the
+   amalgamated single header can carry every implementation at once and the
+   compiler selects the active one.
+*/
 
 #endif /* KS_ABI_H */
 
@@ -5786,10 +5991,12 @@ void deliver_pending_signals(task_t *t, trap_frame_t *frame)
 
     ks_signal_saved_mask_set(current_mask);
     restorer = action->restorer;
+#if ARCH_X86_64
     if (restorer == 0U)
         restorer = ks_sigret_page();
     if (restorer == 0U)
         goto fail;
+#endif
 
     sa_mask = action->mask &
               ~((1ULL << (SIGKILL - 1)) | (1ULL << (SIGSTOP - 1)));
@@ -5823,8 +6030,39 @@ void deliver_pending_signals(task_t *t, trap_frame_t *frame)
         frame->rdi = (uint64_t)(uint32_t)sig;
         frame->rflags &= ~(1ULL << 10);
     }
+#elif ARCH_AARCH64
+    {
+        uint64_t usp = ks_abi_user_sp(frame) & ~15ULL;
+
+        /*
+           No SA_RESTORER: place a tiny rt_sigreturn trampoline on the user
+           stack. Reserve 16 bytes so the handler stack stays 16-byte aligned
+           (the trampoline itself is 8 bytes).
+        */
+        if (restorer == 0U) {
+            uint32_t tramp[2];
+
+            tramp[0] = 0xd2801168U; /* mov x8, #139 */
+            tramp[1] = 0xd4000001U; /* svc #0 */
+            usp -= 16U;
+            if (copy_to_user_bytes(tramp, (void *)(uintptr_t)usp,
+                                   sizeof(tramp)) < 0)
+                goto fail;
+            restorer = usp;
+        }
+        usp -= sizeof(trap_frame_t);
+        if (copy_to_user_bytes(frame, (void *)(uintptr_t)usp,
+                               sizeof(trap_frame_t)) < 0)
+            goto fail;
+        state->frame_sp = usp;
+        frame->usp = usp;
+        frame->r[0] = (uint64_t)(uint32_t)sig; /* x0 = signum */
+        frame->r[30] = restorer;               /* lr = restorer */
+        frame->elr = action->handler;
+    }
 #else
     (void)frame;
+    (void)restorer;
     goto fail;
 #endif
     return;
@@ -5843,6 +6081,14 @@ void signal_deliver_from_trap(void *frame_ptr)
         return;
     if ((frame->cs & 3U) != 3U)
         return;
+    deliver_pending_signals(NULL, frame);
+#elif ARCH_AARCH64
+    trap_frame_t *frame = (trap_frame_t *)frame_ptr;
+
+    if (frame == NULL || !ks_current_is_user_process())
+        return;
+    if ((frame->spsr & 0xfUL) != 0U)
+        return; /* EL1h/K, not a user trap frame */
     deliver_pending_signals(NULL, frame);
 #else
     (void)frame_ptr;
@@ -6054,7 +6300,7 @@ void sigreturn_handler(uint64_t regs[6], task_t *current, trap_frame_t *frame)
     *frame = saved;
     state->frame_sp = 0U;
     ks_signal_mask_set(ks_signal_saved_mask_get());
-    regs[0] = frame->rax;
+    regs[0] = ks_abi_ret(frame);
 }
 
 void kill_handler(uint64_t regs[6], task_t *current)

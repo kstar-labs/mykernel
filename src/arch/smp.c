@@ -21,8 +21,13 @@ static void smp_ap_trampoline(uint32_t cpu_id, void *arg)
 {
     if (g_ap_entry != NULL)
         g_ap_entry(cpu_id, arg);
-    for (;;)
+    for (;;) {
+#if defined(__aarch64__)
+        __asm__ volatile("wfe");
+#else
         __asm__ volatile("cli; hlt");
+#endif
+    }
 }
 
 void smp_ap_ready(uint32_t cpu)
@@ -83,8 +88,13 @@ void smp_start_secondaries(const struct kb_boot_info *boot,
             kb_debug_puts("\n");
             kb_system_poweroff();
         }
-        while (__atomic_load_n(&g_ap_ready[cpu], __ATOMIC_ACQUIRE) == 0U)
+        while (__atomic_load_n(&g_ap_ready[cpu], __ATOMIC_ACQUIRE) == 0U) {
+#if defined(__aarch64__)
+            __asm__ volatile("yield");
+#else
             __asm__ volatile("pause");
+#endif
+        }
         kb_debug_puts("smp: cpu ready=");
         kb_debug_hex64(cpu);
         kb_debug_puts("\n");

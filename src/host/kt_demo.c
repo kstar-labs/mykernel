@@ -11,11 +11,11 @@
  */
 #include "kt_demo.h"
 
+#include "cpu.h"
 #include "idt.h"
 #include "kb.h"
 #include "kt.h"
 #include "kt_ports.h"
-#include "lapic.h"
 #include "memory.h"
 #include "smp.h"
 #include "user_mode.h"
@@ -97,7 +97,7 @@ KT_NORETURN void mykernel_idle_loop(void)
             kt_sched_schedule();
             continue;
         }
-        __asm__ volatile("sti; hlt");
+        mykernel_arch_idle_wait();
     }
 }
 
@@ -115,7 +115,7 @@ static void mykernel_ap_entry(uint32_t cpu, void *arg)
 
     mykernel_kt_bind_cpu(cpu);
     mykernel_idt_load();
-    mykernel_lapic_init();
+    mykernel_arch_irq_cpu_init(cpu);
 
     smp_ap_stack_bounds(cpu, &stack_low, &stack_high);
     idle = kt_task_init_ap_idle(cpu, stack_low, stack_high);
@@ -138,7 +138,7 @@ void mykernel_kt_start(const struct kb_boot_info *boot)
     mykernel_kt_bind_cpu(0U);
     mykernel_idt_init();
     user_mode_init();
-    mykernel_lapic_init();
+    mykernel_arch_irq_init();
     kt_time_init_bsp();
     kt_task_init_boot();
     kt_sched_init(&kt_task_boot);

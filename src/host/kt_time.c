@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /* x86_64 time port for kt: TSC reading and LAPIC timer programming. */
 #include "kt.h"
 
@@ -171,3 +172,5 @@ void kt_port_timer_handle_interrupt(void)
     kt_timer_interrupt();
     mykernel_lapic_eoi();
 }
+
+#endif /* __x86_64__ */

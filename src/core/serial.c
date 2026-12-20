@@ -1,5 +1,43 @@
-/* Polled COM1 input for the interactive busybox shell. */
+/* Polled serial input for the interactive BusyBox shell. */
 #include "serial.h"
+
+#if defined(__aarch64__)
+#include "ktypes.h"
+
+#define PL011_PHYS_BASE 0x09000000ULL
+#define PL011_DR        0x00U
+#define PL011_FR        0x18U
+#define PL011_FR_RXFE   (1U << 4)
+
+extern char __kb_vma_offset[];
+
+static volatile uint32_t *pl011_reg(uint32_t offset)
+{
+    uintptr_t base = (uintptr_t)(PL011_PHYS_BASE +
+                                 (uint64_t)(uintptr_t)__kb_vma_offset);
+
+    return (volatile uint32_t *)(base + offset);
+}
+
+bool mykernel_serial_has_data(void)
+{
+    return ((*pl011_reg(PL011_FR)) & PL011_FR_RXFE) == 0U;
+}
+
+uint8_t mykernel_serial_getc(void)
+{
+    while (!mykernel_serial_has_data())
+        __asm__ volatile("yield" ::: "memory");
+    {
+        uint32_t value = *pl011_reg(PL011_DR) & 0xFFU;
+
+        if (value == '\r')
+            value = '\n';
+        return (uint8_t)value;
+    }
+}
+
+#else
 
 #define COM1 0x3F8U
 #define COM1_LSR 0x3FDU
@@ -29,3 +67,5 @@ uint8_t mykernel_serial_getc(void)
         value = '\n';
     return value;
 }
+
+#endif

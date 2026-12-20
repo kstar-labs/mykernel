@@ -1,7 +1,7 @@
 [workspace]
 name = "mykernel"
 default_target = "x86_64-qemu-q35-multiboot1"
-targets = ["targets/x86_64-qemu-q35-multiboot1.toml"]
+targets = ["targets/x86_64-qemu-q35-multiboot1.toml", "targets/aarch64-qemu-virt.toml"]
 registry = "https://cxc.net.cn/kpm"
 
 # This hello template expects: kpm add kb
@@ -30,4 +30,4 @@ source = "git:https://github.com/kstar-labs/kproc#4c4688bf00eca15104daf2d20dbb37
 
 [[package]]
 name = "ks"
-source = "git:https://github.com/kstar-labs/ks#3875bc363bf3c532d611fda9a4f95ab2f852bbf8"
+source = "git:https://github.com/kstar-labs/ks#5cefe1d68f12c954e752d4fe5f55410ffd9eb446"

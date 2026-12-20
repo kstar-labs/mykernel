@@ -48,7 +48,7 @@ cflags = [
 
 [[compile_group]]
 name = "user"
-sources = ["user_test"]
+sources = ["user_test/start.S", "user_test/test.c"]
 profile = "user"
 
 [[link_target]]

@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /* kt port layer: per-CPU GS binding, task context switch and IPIs. */
 #include "kt_ports.h"
 
@@ -87,3 +88,5 @@ void kt_port_boot_stack_bounds(uintptr_t *stack_low, uintptr_t *stack_high)
 
 KT_STATIC_ASSERT(offsetof(struct kt_task, sp) == 0,
                  "kt_task.sp must be first for context switch");
+
+#endif /* __x86_64__ */

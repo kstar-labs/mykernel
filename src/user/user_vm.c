@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /* kproc address-space port backed by mykernel km page tables. */
 #include "user_vm.h"
 
@@ -601,3 +602,5 @@ int user_vm_copy_string_to_user(const char *src, char *dst, int maxlen)
     }
     return -1;
 }
+
+#endif /* __x86_64__ */

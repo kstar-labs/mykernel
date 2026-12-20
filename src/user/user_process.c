@@ -11,9 +11,19 @@
 #include "memory.h"
 #include "ramfs.h"
 #include "syscall.h"
+#if defined(__x86_64__)
 #include "tss.h"
+#endif
 #include "user_layout.h"
 #include "user_vm.h"
+
+#if defined(__aarch64__)
+#define MYKERNEL_ELF_MACHINE KPROC_ELF_MACHINE_AARCH64
+#define MYKERNEL_PLATFORM "aarch64"
+#else
+#define MYKERNEL_ELF_MACHINE KPROC_ELF_MACHINE_X86_64
+#define MYKERNEL_PLATFORM "x86_64"
+#endif
 
 extern void mykernel_enter_user_frame(struct trap_frame *frame,
                                       uint64_t root_pa, uint64_t kstack_top)
@@ -154,11 +164,17 @@ static void user_process_make_start_frame(struct trap_frame *frame,
                                           uint64_t entry, uint64_t rsp)
 {
     *frame = (struct trap_frame){ 0 };
+#if defined(__aarch64__)
+    frame->elr = entry;
+    frame->usp = rsp;
+    frame->spsr = 0x340U;
+#else
     frame->rip = entry;
     frame->rsp = rsp;
     frame->cs = 0x23U;
     frame->ss = 0x2BU;
     frame->rflags = 0x202U;
+#endif
 }
 
 static void user_task_entry(void *arg)
@@ -173,8 +189,10 @@ static void user_task_entry(void *arg)
     table = user_process_table(process);
     if (table == NULL)
         kt_task_exit(-1);
+#if defined(__x86_64__)
     tss_set_rsp0((uintptr_t)task->stack_high);
     g_syscall_kernel_rsp = task->stack_high;
+#endif
     mykernel_load_cr3(table->root_pa);
     mykernel_enter_user_frame(&ext->start_frame, table->root_pa,
                               task->stack_high);
@@ -235,7 +253,7 @@ int user_process_run_init(void)
     if (status != KPROC_OK)
         goto fail;
     options = (struct kproc_elf_options){
-        .machine = KPROC_ELF_MACHINE_X86_64,
+        .machine = MYKERNEL_ELF_MACHINE,
         .va_limit = 0U,
     };
     status = kproc_elf_load(&proc->space, busybox_elf_start,
@@ -246,7 +264,7 @@ int user_process_run_init(void)
     stack_args = (struct kproc_stack_args){
         .argv = argv,
         .envp = envp,
-        .platform = "x86_64",
+        .platform = MYKERNEL_PLATFORM,
         .entry = image.entry,
         .phdr = image.phdr,
         .phnum = image.phnum,
@@ -329,8 +347,8 @@ int user_process_exec_current(int dirfd, const char *path, uint64_t flags,
         .image_size = (size_t)image_size,
         .argv = (const char *const *)argv,
         .envp = (const char *const *)envp,
-        .platform = "x86_64",
-        .machine = KPROC_ELF_MACHINE_X86_64,
+        .platform = MYKERNEL_PLATFORM,
+        .machine = MYKERNEL_ELF_MACHINE,
         .random_bytes = random_bytes,
         .frame = frame_ptr,
     };
@@ -493,7 +511,13 @@ static enum kproc_status user_process_host_fork(
     if (child_ext == NULL)
         return KPROC_ERR_NOMEM;
     child_ext->ext.start_frame = *(struct trap_frame *)args->frame;
+#if defined(__aarch64__)
+    child_ext->ext.start_frame.r[0] = 0U;
+    if ((args->flags & KPROC_CLONE_SETTLS) != 0U)
+        child_ext->ext.start_frame.tpidr_el0 = child->fs_base;
+#else
     child_ext->ext.start_frame.rax = 0U;
+#endif
     return KPROC_OK;
 }
 
@@ -512,11 +536,17 @@ static void user_process_host_exec(struct kproc_process *process,
     if (table != NULL)
         mykernel_load_cr3(table->root_pa);
     *frame = (struct trap_frame){ 0 };
+#if defined(__aarch64__)
+    frame->elr = process->entry;
+    frame->usp = process->rsp;
+    frame->spsr = 0x340U;
+#else
     frame->rip = process->entry;
     frame->rsp = process->rsp;
     frame->cs = 0x23U;
     frame->ss = 0x2BU;
     frame->rflags = 0x202U;
+#endif
 }
 
 
@@ -549,12 +579,14 @@ static void user_process_host_switch(struct kproc_process *prev,
         table = (struct km_pgtable *)next->space.ctx;
         if (table == NULL || next_task == NULL)
             kt_host_panic("user: missing task or page table");
+#if defined(__x86_64__)
         tss_set_rsp0((uintptr_t)next_task->stack_high);
         g_syscall_kernel_rsp = next_task->stack_high;
+#endif
         mykernel_set_fs_base(next->fs_base);
         next_root = table->root_pa;
     } else {
-        next_root = km_host_virt_to_phys(kb_x86_64_boot_pml4);
+        next_root = mykernel_kernel_address_space_root();
     }
     mykernel_load_cr3(next_root);
 }

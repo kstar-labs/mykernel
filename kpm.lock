@@ -10,7 +10,14 @@ name = "x86_64-qemu-q35-multiboot1"
 arch = "x86_64"
 platform = "qemu-q35"
 boot = "multiboot1"
-config_hash = "14fac11a88665ac9b9caeae0848580dea2699a6d3c635f2ea5148963d47fa52a"
+config_hash = "6248187454006e6634d683c7cfe17aa98b7302011428fba6b9f306aaf75a781b"
+
+[[target]]
+name = "aarch64-qemu-virt"
+arch = "aarch64"
+platform = "qemu-virt"
+boot = "arm64-image"
+config_hash = "e04f2b36047981d0878ea3e4b7cff54b1ae92e2cbcbc11af0878b8a400f3c529"
 
 [[package]]
 name = "kb"
@@ -93,8 +100,8 @@ version = "0.5.0"
 license = "MIT"
 contract = "ks-host-1"
 repository = "https://github.com/kstar-labs/ks"
-source = "git:https://github.com/kstar-labs/ks#3875bc363bf3c532d611fda9a4f95ab2f852bbf8"
-source_commit = "3875bc363bf3c532d611fda9a4f95ab2f852bbf8"
+source = "git:https://github.com/kstar-labs/ks#5cefe1d68f12c954e752d4fe5f55410ffd9eb446"
+source_commit = "5cefe1d68f12c954e752d4fe5f55410ffd9eb446"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.5.0"
@@ -153,8 +160,8 @@ size = 113351
 [[artifact]]
 package = "ks"
 path = "include/ks.h"
-sha256 = "89c7a187c997e9dd075fabeea99e17bab975e2674c0160351ced890884bb442d"
-size = 293030
+sha256 = "1bbcaaa401fdfa19c316d9673fa0d5c768c7d1890913883d622c719a321a1349"
+size = 300574
 
 [[dependency]]
 package = "kb"

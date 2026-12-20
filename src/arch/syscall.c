@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /* Minimal x86_64 SYSCALL entry and dispatch for the user-mode test path. */
 #include "syscall.h"
 
@@ -89,3 +90,5 @@ void mykernel_syscall_dispatch(struct trap_frame *frame)
     kb_debug_puts("\n");
 #endif
 }
+
+#endif /* __x86_64__ */

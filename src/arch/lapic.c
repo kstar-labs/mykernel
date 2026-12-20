@@ -1,3 +1,4 @@
+#if defined(__x86_64__)
 /* Minimal xAPIC support for mykernel: SVR enable, IPIs and LAPIC timer. */
 #include "lapic.h"
 
@@ -167,3 +168,5 @@ void mykernel_lapic_timer_arm_tsc(uint64_t deadline_tsc)
 {
     lapic_wrmsr(IA32_TSC_DEADLINE, deadline_tsc);
 }
+
+#endif /* __x86_64__ */

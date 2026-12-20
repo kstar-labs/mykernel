@@ -3,7 +3,11 @@
 .balign 16
 .globl busybox_elf_start
 busybox_elf_start:
+#if defined(__aarch64__)
+    .incbin "assets/busybox-aarch64"
+#else
     .incbin "assets/busybox-x86_64"
+#endif
 .globl busybox_elf_end
 busybox_elf_end:
 
