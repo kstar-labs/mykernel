@@ -69,7 +69,7 @@ format = "elf"
 [[compile_group]]
 name = "hello_aarch64"
 sources = ["src"]
-deps = ["kb", "km", "kt", "ks", "kproc", "kalg", "klwext4"]
+deps = ["kb", "km", "kt", "ks", "kproc", "kalg", "klwext4", "klwip"]
 needs = ["user_test_aarch64"]
 profile = "kernel_aarch64"
 include = [

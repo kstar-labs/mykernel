@@ -12,6 +12,7 @@
 #include "kt_demo.h"
 
 #include "klwext4_port.h"
+#include "net/klwip_port.h"
 
 #include "cpu.h"
 #include "idt.h"
@@ -91,6 +92,16 @@ static void controller_entry(void *arg)
         kb_system_poweroff();
     }
     kb_debug_puts("klwext4: stage 1 PASS\n");
+    kb_debug_puts("klwip: stage 1 start\n");
+    if (!mykernel_klwip_init()) {
+        kb_debug_puts("klwip: stage 1 init failed\n");
+        kb_system_poweroff();
+    }
+    if (!mykernel_klwip_selftest()) {
+        kb_debug_puts("klwip: stage 1 selftest failed\n");
+        kb_system_poweroff();
+    }
+    kb_debug_puts("klwip: stage 1 PASS\n");
     kb_debug_puts("kt: entering embedded user ELF\n");
     {
         int status = user_process_run_init();

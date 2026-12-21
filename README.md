@@ -1,6 +1,6 @@
 # mykernel
 
-这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc` / `kalg` / `klwext4`）逐步实现的测试 kernel。目前可以做到：
+这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc` / `kalg` / `klwext4` / `klwip`）逐步实现的测试 kernel。目前可以做到：
 
 - 从 Multiboot1 启动到高半区 x86_64 内核；AArch64 从 QEMU virt 的 raw ARM64 Image 启动到高半区内核；
 - 启动 4 个 CPU 并运行 `kt` 调度器；
@@ -11,6 +11,7 @@
 - 提供只读 ramfs（作为 host 文件对象和业务实现）；
 - 完成 klwext4 Stage 1 + Stage 2：16 MiB RAM block device、核内 ext4 挂载、VFS
   分发和 `/mnt` 用户态读写；启动时运行自测和 4 MiB 顺序读写探针；
+- 完成 klwip Stage 1：接入 lwIP 2.2.0，初始化 loopback 协议栈并运行 UDP loopback 自测；
 - 由 `kproc_process` + `kt task_ext` 管理用户任务，支持 `fork`/`execve`/`wait`/`exit`；
 - 启动可交互 BusyBox shell；嵌入的 83 个 applet 都暴露在 `/bin/` 下。
 
@@ -43,19 +44,19 @@ boot
 仓库已经包含构建所需的 `.kpm/vendor/` 生成头；不需要先执行 `kpm sync`。默认 target 是
 `x86_64-qemu-q35-multiboot1`；AArch64 target 名为 `aarch64-qemu-virt`。
 
-`kb`、`km`、`kt`、`kproc`、`ks`、`kalg`、`klwext4` 的单头实现单元由各自 package 的
+`kb`、`km`、`kt`、`kproc`、`ks`、`kalg`、`klwext4`、`klwip` 的单头实现单元由各自 package 的
 `[build].sources` 提供。`kpm sync` 会把它们 stage 到 `.kpm/vendor/<package>/kpm/`，
 构建时自动加入依赖该包的 compile group，因此源码树中不再保存 `*_impl.c`。`ks` 的
 实现源仍依赖 mykernel 提供的 `src/host/ks_shim.h`。
 
-`klwext4` 目前通过本地路径 `../klwext4` 引入，vendor 中已经包含生成头；包发布到
+`klwext4`、`klwip` 目前通过本地路径 `../klwext4`、`../klwip` 引入，vendor 中已经包含生成头；包发布到
 远端后把 `kpm.toml` 中的 source 改为对应 Git commit 即可。
 
 `ks` 的 memory/task/file/system/log 五组 host ops 都由 ks package 的
 `host_contract.toml` 生成固定符号名的函数指针表和 `ks_host_ops_register()`。
 mykernel 只实现 required 和需要覆盖的固定名字函数；optional ops 由 ks package 提供
-weak 默认实现。file 组的 40 个回调目前仍由 `src/host/ks_file_ops.c` 直接转发到 ramfs；
-等抽取 adapter 后再移动到独立 package。`AGENTS.md` 和
+weak 默认实现。file 组的回调由 `src/host/ks_file_ops.c` 转发到 VFS，再由 VFS 路由到
+ramfs 或 ext4。`AGENTS.md` 和
 `.kpm/vendor/ks/skills/ks-host-ops/SKILL.md` 给出了 AI coding 时遵循同一契约的流程。
 
 ```sh
@@ -133,6 +134,9 @@ klwext4: selftest PASS
 klwext4: perf seq_write bytes=4194304 ns=... MiB/s=...
 klwext4: perf seq_read bytes=4194304 ns=... MiB/s=...
 klwext4: stage 1 PASS
+klwip: stage 1 start
+klwip: loopback stack ready
+klwip: stage 1 PASS
 kt: entering embedded user ELF
 ~ # ls
 bin  dev  etc  hello  mnt
@@ -213,6 +217,32 @@ Stage 2 把该挂载暴露给用户态：
 - 精确墙钟时间尚未接入，当前文件时间戳基于单调时钟/开机秒数；
 - 没有 virtio-blk 或真实块设备驱动，ext4 目前只跑在 RAM blockdev 上。
 
+## klwip Stage 1
+
+`klwip` 已作为 KPM 包接入两个 target，源码入口在：
+
+```text
+src/net/klwip_port.c       host ops（now_ms/assert）、klwip_init
+src/net/klwip_selftest.c   UDP loopback 自测
+```
+
+Stage 1 的行为：
+
+- 依赖 `klwip` 0.1.0；lwIP 2.2.0 的 NO_SYS IPv4 raw API 和 loopback netif 在启动时初始化；
+- `now_ms` 使用 `kt_time_now_ns() / 1e6`，随机数使用库内 xorshift32，断言失败时打印并关机；
+- 启动时发送一个 UDP 数据报到 `127.0.0.1`，通过 `klwip_poll()` 驱动 loopback 并验证
+  回调收到的 payload；
+- 当前还没有网卡驱动，也没有启用 `KS_ENABLE_NET` 或注册 `ks_host_net_ops`；用户态
+  `socket()` 等系统调用仍返回 ENOSYS。
+
+后续接入顺序是：
+
+1. 为 x86_64 q35 增加 virtio-net-pci 驱动，为 AArch64 virt 增加 virtio-net-mmio 驱动，
+   并在 QEMU run 命令里挂上 `-netdev user`；
+2. 打开 `KS_ENABLE_NET`，用 lwIP raw API 实现 `struct ks_host_net_ops`，让 socket fd
+   进入 `kproc` fd 表，并补上阻塞等待/网络轮询；
+3. 再接 BusyBox 的 `ifconfig`、`ping`、`nc`、`wget` 等 applet。
+
 ## 当前能力
 
 - x86_64，Multiboot1，QEMU q35，4 个 CPU；AArch64，QEMU virt raw ARM64 Image，GICv3，4 个 CPU。
@@ -230,6 +260,8 @@ Stage 2 把该挂载暴露给用户态：
   `/etc/passwd`、`/etc/group` 提供 root 用户信息。
 - klwext4 Stage 1 + Stage 2：PMM RAM block device、allocator/block ops、全局 FS
   mutex、启动自测和顺序吞吐探针；`/mnt` 是 VFS 挂载的可写 ext4 子树。
+- klwip Stage 1：lwIP 2.2.0 IPv4 raw API、loopback netif 和启动 UDP 自测；尚无网卡驱动和
+  ks socket host-net 后端。
 - BusyBox 1.37.0 静态镜像（x86_64 和 AArch64 各一份），使用 standalone shell；
   内嵌 83 个 applet，全部以 `/bin/<applet>` 形式暴露。
 - 用户进程通过 `kproc_process` 管理，`kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）
@@ -258,6 +290,7 @@ src/core/                   内存、串口、backtrace 和 kalg allocator 适�
 src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
 src/fs/                     ramfs、VFS、klwext4 kernel port 和 Stage 1 自测
 src/host/                   kb/km/kt/ks host ports 和注册
+src/net/                    klwip host ops、lwIP 初始化和 loopback 自测
 src/user/                   kproc host port（页表/任务/镜像装载 glue）和用户模式入口
 targets/                    KPM target 构建图
 linker/                     x86_64 与 AArch64 内核链接脚本
@@ -281,19 +314,21 @@ third_party/busybox/        BusyBox 源码与构建配置
 - `/` 是只读虚拟 ramfs；根目录下文件创建和写入尚未实现，`chdir`/`getcwd` 已有最小实现。
   `/mnt` 是可写 RAM-backed ext4。因此 `vi` 在根目录下仍不能保存，需后续切换 rootfs。
 - `/proc` 尚未实现，`ps`、`free` 等依赖 `/proc` 的 applet 会报告缺失；
-  `ifconfig`、`ip`、`ping`、`nc`、`route`、`wget` 等网络 applet 需要后续 host net。
+  `klwip` 目前只有 loopback 自测，还没有网卡驱动和 `ks_host_net_ops`，因此
+  `ifconfig`、`ip`、`ping`、`nc`、`route`、`wget` 等网络 applet 仍不可用。
 - 当前嵌入的 BusyBox 配置包含 83 个 applet；`df`、`ln` 等未编入，需要重新构建
   BusyBox 镜像。
 - `TIOCGPGRP`、`getpgrp`、`setpgid` 等作业控制接口未实现，因此交互 shell 启动时会
   显示 `can't access tty; job control turned off`，但命令可以正常运行。
-- 还没有真实块设备驱动/virtio-blk、网络和完整驱动框架；ext4 仅位于 RAM blockdev，
+- 还没有真实块设备驱动/virtio-blk、网卡驱动和完整驱动框架；ext4 仅位于 RAM blockdev，
   重启后不保留，且 ext4 文件暂不支持 mmap、poll/epoll 语义和 open-unlink。
 
 ## 第三方组件
 
 - BusyBox 1.37.0（x86_64 与 AArch64 静态镜像）：GPLv2；见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc`、`kalg`、`klwext4` 生成头：请查看各自
-  上游仓库的许可证和源码；`klwext4` 使用 BSD-3-Clause，本地 checkout 为 `../klwext4`。
+- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc`、`kalg`、`klwext4`、`klwip` 生成头：
+  请查看各自上游仓库的许可证和源码；`klwext4`、`klwip` 使用 BSD-3-Clause，本地
+  checkout 分别为 `../klwext4` 和 `../klwip`。
 
 ## License
 
