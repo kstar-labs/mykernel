@@ -4,6 +4,7 @@
 #include "kt.h"
 
 #include "gic.h"
+#include "irq.h"
 
 #define AARCH64_TIMER_IRQ   30U
 #define AARCH64_RESCHED_SGI 15U
@@ -154,6 +155,8 @@ void kt_port_timer_handle_interrupt(void)
         kt_timer_interrupt();
         if (timer_periodic)
             timer_program_period();
+    } else {
+        (void)mykernel_irq_dispatch(id);
     }
     mykernel_gic_eoi(iar);
 }

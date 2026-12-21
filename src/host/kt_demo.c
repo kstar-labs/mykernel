@@ -102,6 +102,11 @@ static void controller_entry(void *arg)
         kb_system_poweroff();
     }
     kb_debug_puts("klwip: selftest PASS\n");
+    if (!mykernel_klwip_start()) {
+        kb_debug_puts("klwip: worker start failed\n");
+        kb_system_poweroff();
+    }
+    kb_debug_puts("klwip: worker started\n");
     kb_debug_puts("kt: entering embedded user ELF\n");
     {
         int status = user_process_run_init();

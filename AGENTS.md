@@ -39,16 +39,25 @@ spinlock sections), and keep spinlocks IRQ-safe.
 - `ks` socket syscalls are enabled with `KS_ENABLE_NET=1`. The host-net table is
   registered through `ks_set_net_ops()` from `src/net/klwip_socket.c`; it is not
   part of the generated host-ops contract.
-- Socket fds are ordinary `kproc_file` objects. `recvfrom` blocks by polling
-  lwIP and the NIC, checking pending signals on each pass.
-- The only implemented socket family is `AF_INET`/`SOCK_RAW`/`ICMP`. QEMU user
-  networking is wired through legacy VirtIO-Net (PCI I/O BAR0 on x86_64,
-  virtio-mmio on AArch64) with a fixed `10.0.2.15/24` address.
+- Socket fds are ordinary `kproc_file` objects. VFS forwards `read`/`write`/
+  `fcntl`/`poll` for socket fds to `src/net/klwip_socket.c`.
+- `AF_INET` TCP, UDP and raw ICMP sockets are implemented. TCP uses the lwIP raw
+  API callbacks and an accept queue; UDP and raw keep packet queues. Blocking
+  operations wait for the network worker and check pending signals/itimers.
+- QEMU user networking is wired through legacy VirtIO-Net: x86_64 I/O BAR0 with
+  PCI INTx routed through IOAPIC GSI 22 to vector 0x31, AArch64 virtio-mmio with
+  GIC SPI `16 + slot`. The IRQ handler clears the device status and wakes the
+  `klwip` kernel worker, which is pinned to CPU1 and also polls every 10 ticks
+  for lwIP timers.
+- `recvmsg` control data is treated by ks as SCM_RIGHTS. `recv_fds` returns zero
+  fds and forwards the receive; this makes BusyBox `nc -u -l`'s `IP_PKTINFO` +
+  `MSG_PEEK` path work without real fd passing. Actual SCM_RIGHTS and socketpair
+  are still unsupported.
 - `ks` still returns `ENOSYS` for getitimer/setitimer. Both architecture syscall
   dispatchers intercept those numbers and call `user_process_itimer_syscall()`.
-  ITIMER_REAL state lives in `user_process`; the blocking socket loop raises
-  SIGALRM when due. Keep this in mind before moving timer checks to a generic
-  background path.
+  ITIMER_REAL state lives in `user_process`; blocking socket loops and
+  `ramfs_poll()` raise SIGALRM when due. Keep this in mind before moving timer
+  checks to a generic background path.
 
 ## kalg
 

@@ -7,6 +7,8 @@
  */
 #include "vfs.h"
 
+#include "net/klwip_socket.h"
+
 #include "ramfs.h"
 #include "klwext4_port.h"
 
@@ -740,6 +742,8 @@ int64_t vfs_read(int fd, void *kbuf, uint64_t len)
 
     if (ramfs_fd_is_ramfs(fd))
         return ramfs_read(fd, kbuf, len);
+    if (mykernel_socket_is_socket(fd))
+        return mykernel_socket_read(fd, kbuf, len);
     ofd = vfs_ext4_lookup_fd(fd);
     if (ofd == NULL)
         return -EBADF;
@@ -764,6 +768,8 @@ int64_t vfs_write(int fd, const void *kbuf, uint64_t len)
 
     if (ramfs_fd_is_ramfs(fd))
         return ramfs_write(fd, kbuf, len);
+    if (mykernel_socket_is_socket(fd))
+        return mykernel_socket_write(fd, kbuf, len);
     ofd = vfs_ext4_lookup_fd(fd);
     if (ofd == NULL)
         return -EBADF;
@@ -788,6 +794,8 @@ int64_t vfs_lseek(int fd, int64_t offset, int whence)
 
     if (ramfs_fd_is_ramfs(fd))
         return ramfs_lseek(fd, offset, whence);
+    if (mykernel_socket_is_socket(fd))
+        return -29; /* ESPIPE */
     ofd = vfs_ext4_lookup_fd(fd);
     if (ofd == NULL)
         return -EBADF;
@@ -919,6 +927,8 @@ int64_t vfs_fcntl(int fd, int cmd, uint64_t arg)
         return -EBADF;
     if (ramfs_fd_is_ramfs(fd))
         return ramfs_fcntl(fd, cmd, arg);
+    if (mykernel_socket_is_socket(fd))
+        return mykernel_socket_fcntl(fd, cmd, arg);
     ofd = vfs_ext4_lookup_fd(fd);
     if (ofd == NULL)
         return -EBADF;

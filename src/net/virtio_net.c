@@ -6,15 +6,23 @@
  *   - AArch64 virt: legacy virtio-mmio
  *
  * The driver uses split virtqueues, negotiates VIRTIO_F_ANY_LAYOUT, and lets
- * the klwip netif helper drive the lwIP Ethernet interface. RX and TX are
- * polled: there is no interrupt path yet.
+ * the klwip netif helper drive the lwIP Ethernet interface.  Legacy INTx/SPI
+ * interrupts wake the klwip network worker, which also polls RX/TX and lwIP
+ * timers.
  */
 #include "virtio_net.h"
 
+#include "irq.h"
 #include "kb.h"
 #include "km.h"
 
 #include "klwip.h"
+#include "klwip_port.h"
+#if defined(__x86_64__)
+#include "ioapic.h"
+#else
+#include "gic.h"
+#endif
 
 #define VIRTIO_DEVICE_ID_NET       1U
 #define VIRTIO_NET_F_MAC           (1U << 5)
@@ -101,6 +109,7 @@ static void pci_write32(uint8_t dev, uint8_t fn, uint8_t off, uint32_t value)
 }
 
 static uint16_t g_virtio_io;
+static uint32_t g_virtio_irq_gsi;
 #elif defined(__aarch64__)
 #define VIRTIO_MMIO_MAGIC          0x74726976U
 #define VIRTIO_MMIO_BASE           0x0A000000ULL
@@ -118,10 +127,13 @@ static uint16_t g_virtio_io;
 #define VIRTIO_MMIO_QUEUE_ALIGN    0x03CU
 #define VIRTIO_MMIO_QUEUE_PFN      0x040U
 #define VIRTIO_MMIO_QUEUE_NOTIFY   0x050U
+#define VIRTIO_MMIO_INTERRUPT_STATUS 0x060U
+#define VIRTIO_MMIO_INTERRUPT_ACK  0x064U
 #define VIRTIO_MMIO_STATUS         0x070U
 #define VIRTIO_MMIO_CONFIG         0x100U
 
 static uintptr_t g_virtio_mmio;
+static uint32_t g_virtio_irq_spi;
 #else
 #error "virtio_net: unsupported architecture"
 #endif
@@ -222,6 +234,17 @@ static bool virtio_transport_probe(void)
             bar0 = pci_read32(dev, fn, 0x10U);
             if ((bar0 & 1U) == 0U)
                 return false;
+            {
+                uint8_t pin = (uint8_t)((pci_read32(dev, fn, 0x3CU) >> 8) & 0xFFU);
+
+                if (pin < 1U || pin > 4U)
+                    return false;
+                if (dev < 24U)
+                    g_virtio_irq_gsi = 20U +
+                                       (((uint32_t)dev + pin - 1U) & 3U);
+                else
+                    g_virtio_irq_gsi = 16U + pin - 1U;
+            }
             g_virtio_io = (uint16_t)(bar0 & ~3U);
             return g_virtio_io != 0U;
         }
@@ -245,6 +268,7 @@ static bool virtio_transport_probe(void)
             kb_debug_puts("virtio-net: unsupported mmio version\n");
             return false;
         }
+        g_virtio_irq_spi = 16U + i;
         g_virtio_mmio = base;
         return true;
     }
@@ -556,6 +580,25 @@ static int virtio_net_recv(void *ctx, uint8_t *frame, size_t maxlen)
     }
 }
 
+static void virtio_net_irq_handler(void *arg)
+{
+    (void)arg;
+#if defined(__x86_64__)
+    /* Reading the legacy ISR acknowledges and deasserts the PCI INTx line. */
+    (void)io_inb((uint16_t)(g_virtio_io + 19U));
+#else
+    {
+        uint32_t status = mmio_read32(g_virtio_mmio +
+                                      VIRTIO_MMIO_INTERRUPT_STATUS);
+
+        if (status != 0U)
+            mmio_write32(g_virtio_mmio + VIRTIO_MMIO_INTERRUPT_ACK,
+                         status);
+    }
+#endif
+    mykernel_klwip_irq();
+}
+
 static void virtio_net_log_mac(void)
 {
     static const char hex[] = "0123456789abcdef";
@@ -631,6 +674,21 @@ bool mykernel_virtio_net_init(void)
         virtio_set_status(VIRTIO_STATUS_FAILED);
         return false;
     }
+
+    /*
+     * Arm the platform IRQ path before DRIVER_OK: the device may assert its
+     * first interrupt immediately after the queues become active, and an
+     * already-high level line must not be left waiting for a later edge.
+     */
+#if defined(__x86_64__)
+    mykernel_irq_register(MYKERNEL_IRQ_NET_VECTOR, virtio_net_irq_handler,
+                          NULL);
+    mykernel_ioapic_route(g_virtio_irq_gsi, MYKERNEL_IRQ_NET_VECTOR);
+#else
+    mykernel_gic_enable_spi(g_virtio_irq_spi, true);
+    mykernel_irq_register(32U + g_virtio_irq_spi, virtio_net_irq_handler,
+                          NULL);
+#endif
 
     virtio_set_status(VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER |
                       VIRTIO_STATUS_DRIVER_OK);

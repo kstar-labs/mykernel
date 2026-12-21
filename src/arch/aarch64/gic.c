@@ -11,6 +11,11 @@
 #define GICR_SGI_OFFSET 0x00010000ULL
 
 #define GICD_CTLR   0x000U
+#define GICD_IGROUPR 0x080U
+#define GICD_ISENABLER 0x100U
+#define GICD_IPRIORITYR 0x400U
+#define GICD_ICFGR 0xC00U
+#define GICD_IROUTER 0x6000U
 #define GICD_CTLR_ENABLE_G1NS (1U << 0)
 #define GICD_CTLR_ENABLE_G1A  (1U << 1)
 #define GICD_CTLR_ARE_S       (1U << 4)
@@ -176,6 +181,38 @@ void mykernel_gic_eoi(uint32_t iar)
     uint64_t value = (uint64_t)iar;
 
     __asm__ volatile("msr icc_eoir1_el1, %0" : : "r"(value) : "memory");
+}
+
+void mykernel_gic_enable_spi(uint32_t spi, bool edge)
+{
+    uintptr_t gicd = mmio(GICD_PHYS_BASE);
+    uint32_t intid = 32U + spi;
+    uint32_t index;
+    uint32_t bit;
+    uint32_t cfg;
+    volatile uint64_t *router;
+
+    if (spi >= 960U)
+        return;
+    index = intid / 32U;
+    bit = intid % 32U;
+
+    mmio_write32(gicd + GICD_IGROUPR + index * 4U,
+                 mmio_read32(gicd + GICD_IGROUPR + index * 4U) |
+                     (1U << bit));
+    *(volatile uint8_t *)(gicd + GICD_IPRIORITYR + intid) = 0x80U;
+    cfg = mmio_read32(gicd + GICD_ICFGR + (intid / 16U) * 4U);
+    cfg &= ~(3U << ((intid % 16U) * 2U));
+    if (edge)
+        cfg |= 2U << ((intid % 16U) * 2U);
+    mmio_write32(gicd + GICD_ICFGR + (intid / 16U) * 4U, cfg);
+    router = (volatile uint64_t *)(gicd + GICD_IROUTER + (uintptr_t)intid * 8U);
+    *router = 0ULL;
+    dsb_sy();
+    mmio_write32(gicd + GICD_ISENABLER + index * 4U,
+                 mmio_read32(gicd + GICD_ISENABLER + index * 4U) |
+                     (1U << bit));
+    dsb_sy();
 }
 
 void mykernel_gic_send_sgi(uint32_t cpu_index)

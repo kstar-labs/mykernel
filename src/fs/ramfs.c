@@ -5,6 +5,8 @@
 #include "kt.h"
 #include "serial.h"
 #include "kproc.h"
+#include "user_process.h"
+#include "net/klwip_socket.h"
 
 #define RAMFS_PATH_MAX 128
 #define RAMFS_MAX_PIPES 16U
@@ -1425,6 +1427,7 @@ int64_t ramfs_poll(struct ks_host_pollfd *fds, uint32_t nfds, int timeout_ms)
     for (;;) {
         int ready = 0;
 
+        (void)user_process_itimer_check_current();
         if (kproc_process_signal_pending_effective())
             return -RAMFS_EINTR;
         for (uint32_t i = 0U; i < nfds; i++) {
@@ -1434,8 +1437,14 @@ int64_t ramfs_poll(struct ks_host_pollfd *fds, uint32_t nfds, int timeout_ms)
                 fds[i].revents = 0U;
                 continue;
             }
-            entry = ramfs_get_ofd(fds[i].fd);
             fds[i].revents = 0U;
+            if (mykernel_socket_poll(fds[i].fd, fds[i].events,
+                                     &fds[i].revents)) {
+                if (fds[i].revents != 0U)
+                    ready++;
+                continue;
+            }
+            entry = ramfs_get_ofd(fds[i].fd);
             if (entry == NULL) {
                 fds[i].revents = KS_POLLNVAL;
                 ready++;

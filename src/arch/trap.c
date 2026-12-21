@@ -4,8 +4,10 @@
 
 #include "backtrace.h"
 #include "kb.h"
+#include "irq.h"
 #include "kt.h"
 #include "lapic.h"
+#include "ioapic.h"
 
 #define KERNEL_CODE_SELECTOR 0x10U
 #define IDT_INTERRUPT_GATE 0x8EU
@@ -110,6 +112,9 @@ void trap_dispatch(struct trap_frame *frame)
     g_irq_depth[cpu]++;
     if (vector == TRAP_VECTOR_TIMER) {
         kt_port_timer_handle_interrupt();
+    } else if (vector == MYKERNEL_IRQ_NET_VECTOR) {
+        (void)mykernel_irq_dispatch(vector);
+        mykernel_lapic_eoi();
     } else if (vector == TRAP_VECTOR_RESCHED) {
         kt_sched_request_resched();
         mykernel_lapic_eoi();
