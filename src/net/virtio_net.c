@@ -193,6 +193,9 @@ static uint16_t g_rx_free_head = VIRTIO_NET_QUEUE_SIZE;
 static uint16_t g_tx_free_head = VIRTIO_NET_QUEUE_SIZE;
 static uint16_t g_rx_last_used;
 static uint16_t g_tx_last_used;
+static uint32_t g_rx_refill_pending;
+static uint32_t g_tx_batch_depth;
+static bool g_tx_notify_pending;
 static uint8_t g_mac[6];
 static bool g_virtio_net_ready;
 
@@ -458,7 +461,15 @@ static bool virtio_queue_setup(uint16_t queue_index, struct virtio_queue *queue)
     return true;
 }
 
-static int virtio_net_rx_refill(bool notify)
+static void virtio_net_rx_notify_pending(void)
+{
+    if (g_rx_refill_pending == 0U)
+        return;
+    g_rx_refill_pending = 0U;
+    virtio_queue_notify(VIRTIO_NET_Q_RX);
+}
+
+static int virtio_net_rx_refill(bool notify_batch)
 {
     int added = 0;
 
@@ -476,9 +487,28 @@ static int virtio_net_rx_refill(bool notify)
         virtqueue_push(&g_rx_queue, (uint16_t)id);
         added++;
     }
-    if (added != 0 && notify)
-        virtio_queue_notify(VIRTIO_NET_Q_RX);
+    if (added != 0) {
+        g_rx_refill_pending += (uint32_t)added;
+        if (notify_batch && g_rx_refill_pending >= 32U)
+            virtio_net_rx_notify_pending();
+    }
     return added;
+}
+
+void mykernel_virtio_net_batch_begin(void)
+{
+    g_tx_batch_depth++;
+}
+
+void mykernel_virtio_net_batch_end(void)
+{
+    if (g_tx_batch_depth == 0U)
+        return;
+    g_tx_batch_depth--;
+    if (g_tx_batch_depth == 0U && g_tx_notify_pending) {
+        g_tx_notify_pending = false;
+        virtio_queue_notify(VIRTIO_NET_Q_TX);
+    }
 }
 
 static void virtio_net_reclaim_tx(void)
@@ -503,10 +533,33 @@ static void virtio_net_reclaim_tx(void)
     }
 }
 
+static int virtio_net_tx_alloc(void)
+{
+    int id;
+
+    virtio_net_reclaim_tx();
+    id = virtqueue_alloc_desc(&g_tx_queue, &g_tx_free_head);
+    return id;
+}
+
+static void virtio_net_tx_commit(int id, size_t padded_len)
+{
+    struct virtio_net_buffer *buffer = &g_tx_buffers[id];
+
+    g_tx_queue.desc[id].addr = km_host_virt_to_phys(buffer->data);
+    g_tx_queue.desc[id].len = (uint32_t)(VIRTIO_NET_HDR_LEN + padded_len);
+    g_tx_queue.desc[id].flags = 0U;
+    g_tx_queue.desc[id].next = 0U;
+    virtqueue_push(&g_tx_queue, (uint16_t)id);
+    if (g_tx_batch_depth == 0U)
+        virtio_queue_notify(VIRTIO_NET_Q_TX);
+    else
+        g_tx_notify_pending = true;
+}
+
 static int virtio_net_send(void *ctx, const uint8_t *frame, size_t len)
 {
-    int header_id;
-    int frame_id;
+    int id;
     size_t padded_len;
     struct virtio_net_buffer *buffer;
 
@@ -514,33 +567,42 @@ static int virtio_net_send(void *ctx, const uint8_t *frame, size_t len)
     if (!g_virtio_net_ready || frame == NULL ||
         len > VIRTIO_NET_FRAME_MAX)
         return -1;
-    virtio_net_reclaim_tx();
-    header_id = virtqueue_alloc_desc(&g_tx_queue, &g_tx_free_head);
-    if (header_id < 0)
+    id = virtio_net_tx_alloc();
+    if (id < 0)
         return -1;
-    frame_id = virtqueue_alloc_desc(&g_tx_queue, &g_tx_free_head);
-    if (frame_id < 0) {
-        virtqueue_free_desc(&g_tx_queue, &g_tx_free_head,
-                            (uint16_t)header_id);
-        return -1;
-    }
-    buffer = &g_tx_buffers[header_id];
+    buffer = &g_tx_buffers[id];
     padded_len = len < VIRTIO_NET_FRAME_MIN ? VIRTIO_NET_FRAME_MIN : len;
     klwip_memset(buffer->data, 0, VIRTIO_NET_HDR_LEN + padded_len);
     if (len != 0U)
         klwip_memcpy(buffer->data + VIRTIO_NET_HDR_LEN, frame, len);
-    g_tx_queue.desc[header_id].addr = km_host_virt_to_phys(buffer->data);
-    g_tx_queue.desc[header_id].len = VIRTIO_NET_HDR_LEN;
-    g_tx_queue.desc[header_id].flags = VRING_DESC_F_NEXT;
-    g_tx_queue.desc[header_id].next = (uint16_t)frame_id;
-    g_tx_queue.desc[frame_id].addr =
-        km_host_virt_to_phys(buffer->data + VIRTIO_NET_HDR_LEN);
-    g_tx_queue.desc[frame_id].len = (uint32_t)padded_len;
-    g_tx_queue.desc[frame_id].flags = 0U;
-    g_tx_queue.desc[frame_id].next = 0U;
-    virtqueue_push(&g_tx_queue, (uint16_t)header_id);
-    virtio_queue_notify(VIRTIO_NET_Q_TX);
+    virtio_net_tx_commit(id, padded_len);
     return 0;
+}
+
+static err_t virtio_net_linkoutput(struct netif *netif, struct pbuf *p)
+{
+    int id;
+    size_t padded_len;
+    struct virtio_net_buffer *buffer;
+
+    if (netif == NULL || p == NULL)
+        return ERR_IF;
+    if (!g_virtio_net_ready || p->tot_len > VIRTIO_NET_FRAME_MAX)
+        return ERR_BUF;
+    id = virtio_net_tx_alloc();
+    if (id < 0)
+        return ERR_IF;
+    buffer = &g_tx_buffers[id];
+    padded_len = p->tot_len < VIRTIO_NET_FRAME_MIN
+                     ? VIRTIO_NET_FRAME_MIN
+                     : p->tot_len;
+    klwip_memset(buffer->data, 0, VIRTIO_NET_HDR_LEN + padded_len);
+    (void)pbuf_copy_partial(p, buffer->data + VIRTIO_NET_HDR_LEN,
+                            p->tot_len, 0U);
+    virtio_net_tx_commit(id, padded_len);
+    MIB2_STATS_NETIF_ADD(netif, ifoutoctets, p->tot_len);
+    MIB2_STATS_NETIF_INC(netif, ifoutucastpkts);
+    return ERR_OK;
 }
 
 static int virtio_net_recv(void *ctx, uint8_t *frame, size_t maxlen)
@@ -692,7 +754,7 @@ bool mykernel_virtio_net_init(void)
 
     virtio_set_status(VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER |
                       VIRTIO_STATUS_DRIVER_OK);
-    virtio_queue_notify(VIRTIO_NET_Q_RX);
+    virtio_net_rx_notify_pending();
     g_virtio_net_ready = true;
 
     g_virtio_netif_ops.ctx = NULL;
@@ -714,6 +776,9 @@ bool mykernel_virtio_net_init(void)
         g_virtio_net_ready = false;
         return false;
     }
+    /* Bypass the klwip helper's temporary frame buffer: copy pbufs straight
+     * into the virtio TX buffer, removing one full-frame memcpy per packet. */
+    netif->linkoutput = virtio_net_linkoutput;
     netif_set_default(netif);
     netif_set_up(netif);
     virtio_net_log_mac();
@@ -722,8 +787,12 @@ bool mykernel_virtio_net_init(void)
 
 uint32_t mykernel_virtio_net_poll_rx(void)
 {
+    uint32_t delivered;
+
     if (!g_virtio_net_ready)
         return 0U;
     virtio_net_reclaim_tx();
-    return klwip_netif_poll_rx(&g_virtio_netif);
+    delivered = klwip_netif_poll_rx(&g_virtio_netif);
+    virtio_net_rx_notify_pending();
+    return delivered;
 }

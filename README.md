@@ -260,6 +260,10 @@ src/net/virtio_net.c       legacy VirtIO-Net 驱动（x86_64 PCI / AArch64 MMIO�
   - `wget -O /mnt/hello.txt http://10.0.2.2:8000/hello.txt`，下载 `hello-from-host-http`；
   - `nc` TCP 连接 host、guest 内 `nc -l`/`nc` 回环收发；
   - `nc -u -l`/`nc -u` 回环 UDP 收发；
+- 网络性能测量和优化记录见 [docs/network-performance.md](docs/network-performance.md)：
+  - 通过 [klwip_tuning.h](src/net/klwip_tuning.h) 启用 TCP window scaling（`128 * TCP_MSS`）；
+  - 批次化 RX refill/TX notify、单描述符 TX、pbuf 直写 TX buffer；
+  - x86_64 64 MiB TCP 下载中位数约 26.6 MB/s，8 MiB TCP 上传约 17.8 MB/s。
 - `ks` 的 `setitimer`/`getitimer` 仍返回 `ENOSYS`，mykernel 在两个架构的 syscall 分发入口
   拦截这两个号，在 `user_process` 中保存 ITIMER_REAL 状态；阻塞 socket 等待路径和
   `ramfs_poll()` 会检查到期并投递 `SIGALRM`。这是为了支持 BusyBox `ping`/`nc`/`wget`

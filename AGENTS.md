@@ -53,6 +53,13 @@ spinlock sections), and keep spinlocks IRQ-safe.
   fds and forwards the receive; this makes BusyBox `nc -u -l`'s `IP_PKTINFO` +
   `MSG_PEEK` path work without real fd passing. Actual SCM_RIGHTS and socketpair
   are still unsupported.
+- mykernel tunes lwIP through `KLWIP_CONFIG_HEADER=net/klwip_tuning.h`. The
+  tuning enables TCP window scaling (`TCP_RCV_SCALE 2`, `TCP_WND 128 * TCP_MSS`)
+  because the default 16-bit window is the throughput limit on this path.
+- `virtio_net.c` batches RX refill and TX notify operations, uses one TX
+  descriptor per frame, and copies pbufs directly into the TX buffer through a
+  custom `netif->linkoutput`. The IRQ handler only clears the device status and
+  wakes the `klwip` worker; ACKs generated in the worker are not TX-batched.
 - `ks` still returns `ENOSYS` for getitimer/setitimer. Both architecture syscall
   dispatchers intercept those numbers and call `user_process_itimer_syscall()`.
   ITIMER_REAL state lives in `user_process`; blocking socket loops and
