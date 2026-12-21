@@ -329,7 +329,36 @@ static struct ramfs_ofd *ramfs_get_ofd(int fd)
     if (process == NULL)
         return NULL;
     file = kproc_process_fd_get(process, fd);
-    return file != NULL ? (struct ramfs_ofd *)file->data : NULL;
+    if (file == NULL || file->ops != &g_ramfs_file_ops)
+        return NULL;
+    return (struct ramfs_ofd *)file->data;
+}
+
+bool ramfs_fd_is_ramfs(int fd)
+{
+    return ramfs_get_ofd(fd) != NULL;
+}
+
+int64_t ramfs_fd_dir_path(int fd, char *buf, uint64_t size)
+{
+    struct ramfs_ofd *ofd = ramfs_get_ofd(fd);
+    const char *path;
+    uint64_t len = 0U;
+
+    if (buf == NULL)
+        return -14; /* EFAULT */
+    if (ofd == NULL)
+        return -RAMFS_EBADF;
+    if (ofd->node == NULL || ofd->node->type != RAMFS_DIR)
+        return -RAMFS_ENOTDIR;
+    path = ofd->node->path;
+    while (path[len] != '\0')
+        len++;
+    if (size < len + 1U)
+        return -34; /* ERANGE */
+    for (uint64_t i = 0U; i <= len; i++)
+        buf[i] = path[i];
+    return (int64_t)(len + 1U);
 }
 
 static int ramfs_append_path(char *out, size_t capacity, size_t *len,
@@ -558,6 +587,8 @@ static bool ramfs_mount_busy(const char *target, const char *source)
         struct ramfs_ofd *ofd;
 
         if (!table->fds[i].used || table->fds[i].file == NULL)
+            continue;
+        if (table->fds[i].file->ops != &g_ramfs_file_ops)
             continue;
         ofd = (struct ramfs_ofd *)table->fds[i].file->data;
         if (ofd == NULL || ofd->node == NULL)

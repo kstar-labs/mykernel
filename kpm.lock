@@ -138,7 +138,7 @@ license = "BSD-3-Clause"
 contract = "klwext4-host-1"
 repository = "https://github.com/kstar-labs/klwext4"
 source = "path:../klwext4"
-source_commit = "fe202d2206268331237f63ea258a6a5811a75f6a"
+source_commit = "328d226f646cb0b32d844bd03e33d26a767f2fbc"
 source_dirty = false
 generator = ["make", "single-header"]
 generator_version = "0.1.0"
@@ -276,8 +276,8 @@ size = 5281
 [[artifact]]
 package = "klwext4"
 path = "include/klwext4.h"
-sha256 = "4ecc64e9932c1690655f286c9a545b49cf6091cea33985bc960eaf310352cc8b"
-size = 633396
+sha256 = "9d623509c38a59607143cc4d748c5f1044cd7b0f096621b21d9911d55c5cecb6"
+size = 634006
 
 [[artifact]]
 package = "klwext4"

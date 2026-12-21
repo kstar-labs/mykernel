@@ -5,6 +5,7 @@
 #include "ks.h"
 #include "ks_host_ops.h"
 #include "ramfs.h"
+#include "vfs.h"
 
 #include "delay.h"
 #include "memory.h"
@@ -132,6 +133,7 @@ uint64_t ks_host_memory_free_pages(void)
 
 void ks_port_init(void)
 {
+    vfs_init();
     ramfs_init();
     ks_host_ops_register();
     kb_debug_puts("ks: host ops registered\n");

@@ -12,7 +12,8 @@ Memory/task/file/system/log host ops tables are generated from the ks host
 contract. Required functions use the fixed symbol names from `ks_host_ops.h`.
 Optional memory/task symbols have weak kproc defaults in the ks package; optional
 system/log symbols have weak no-op/error defaults. File ops are all required in the
-current experiment and are forwarded to ramfs in `src/host/ks_file_ops.c`.
+current experiment and are forwarded to `src/fs/vfs.c`, which dispatches to
+ramfs (root/pseudo filesystems) or the ext4 mount under `/mnt`.
 
 Do not hand-edit `.kpm/vendor/ks/build/kpm/ks_host_ops.c`; change the contract and
 run `kpm sync`. When an adapter is later extracted, move those forwarding functions

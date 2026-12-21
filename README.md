@@ -9,8 +9,8 @@
 - `kproc` 持有 Linux 每进程状态（signal/futex/task policy/credentials/process groups）、fd 表、文件对象引用和用户区 mmap/mremap；
 - 通过 `ks` 分发 Linux syscall；
 - 提供只读 ramfs（作为 host 文件对象和业务实现）；
-- 完成 klwext4 Stage 1：16 MiB RAM block device、核内 `/mnt/` ext4 挂载、启动自测和
-  4 MiB 顺序读写探针；
+- 完成 klwext4 Stage 1 + Stage 2：16 MiB RAM block device、核内 ext4 挂载、VFS
+  分发和 `/mnt` 用户态读写；启动时运行自测和 4 MiB 顺序读写探针；
 - 由 `kproc_process` + `kt task_ext` 管理用户任务，支持 `fork`/`execve`/`wait`/`exit`；
 - 启动可交互 BusyBox shell；嵌入的 83 个 applet 都暴露在 `/bin/` 下。
 
@@ -128,6 +128,7 @@ kt: workers joined, cpu mask=0x000000000000000f
 kt: kt demo complete
 klwext4: stage 1 start
 klwext4: ram0 0x0000000000000010 MiB mounted at /mnt/
+klwext4: vfs /mnt ready
 klwext4: selftest PASS
 klwext4: perf seq_write bytes=4194304 ns=... MiB/s=...
 klwext4: perf seq_read bytes=4194304 ns=... MiB/s=...
@@ -160,13 +161,14 @@ kt: entering embedded user ELF
 aarch64-usertest-ok
 ```
 
-## klwext4 Stage 1
+## klwext4 Stage 1 + Stage 2
 
 `klwext4` 已作为 KPM 包接入两个 target，源码入口在：
 
 ```text
-src/fs/klwext4_port.c      allocator ops、RAM block ops、全局 kt_mutex、mkfs/mount
+src/fs/klwext4_port.c      allocator ops、RAM block ops、全局 kt_spinlock、mkfs/mount
 src/fs/klwext4_selftest.c  启动自测和 4 MiB 顺序读写探针
+src/fs/vfs.c               /mnt 挂载表、ramfs/ext4 分发、ext4 OFD 和元数据转换
 ```
 
 Stage 1 的行为：
@@ -175,14 +177,40 @@ Stage 1 的行为：
 - allocator 使用 `klwext4_ops` 桥接 `mykernel_kmalloc`/`kfree`，带隐藏 size header
   以支持 `realloc`；
 - 块设备使用 `klwext4_block_ops`，实现扇区读写回调和范围检查；
-- 所有 ext4 调用由一把全局 `kt_mutex_t` 串行化；
+- 所有 ext4 调用由一把全局 `kt_spinlock_t` 串行化。使用 spinlock 而不是
+  `kt_mutex` 是因为当前用户 syscall 路径进入时中断处于关闭状态，且 lwext4 的
+  host 回调不睡眠；
 - 启动时执行 `ext4_mkfs`，挂载到 `/mnt/`，运行文件读写、rename、目录扫描和删除
   自测，然后运行 4 MiB 顺序写/读探针；
 - 为容纳 lwext4 的 64-block bcache，`km` slab 的 `max_large` 从 16 提升到 128。
 
-当前 ext4 仍然只是**内核内部的 Stage 1 挂载**：`ks_host_file_*` 继续转发到
-ramfs，BusyBox 看到的 `/mnt` 还不是 ext4。下一阶段把 `/mnt/` 接入 VFS 后才会对
-用户态可见。RAM 盘也还不能持久化，真实块设备需要后续 virtio-blk。
+Stage 2 把该挂载暴露给用户态：
+
+- `vfs` 用 mount table 将 `/mnt` 路由到 ext4，其余路径继续走 ramfs；
+- `ks_host_file_*` 全部先进入 VFS，再按路径或 fd 所属后端分发；
+- ext4 打开文件/目录使用独立的 OFD，挂在 `kproc_file` 上；最后一个 fd 引用释放时
+  通过 release 回调关闭 ext4 句柄；
+- 支持 `/mnt` 下的 open/read/write/lseek/fstat/getdents64、目录创建删除、rename、
+  unlink、access、chmod/chown、utimensat、statfs、linkat/symlinkat/readlinkat 等
+  host 操作；
+- BusyBox 已验证可以执行 `ls`、`cat`、`echo >`、`>>`、`mkdir`、`mv`、`cp`、`rm`、
+  `rmdir`、`find`、`du`、`stat`、`stat -f`、`chmod`、`chown`、`touch`、`tar`
+  等操作；`tar` 解包验证了硬链接、symlink 创建和 symlink 的 readlink 显示，
+  也验证了 FIFO 节点创建。`/mnt` 是可写的 RAM-backed ext4。
+
+当前边界的要点：
+
+- `/` 仍然是只读 ramfs，`/mnt` 是唯一挂载的 ext4 子树；rootfs 还未切到 ext4；
+- RAM 盘每次启动重新创建，不能持久化；
+- ext4 文件还不支持文件 mmap，poll/epoll 对 ext4 普通文件的语义也未完整接入；
+- lwext4 的路径查找不解析 symlink；`symlinkat`/`readlinkat` 可以创建/查询链接，
+  但 `open` 不会跟随 symlink，`mknodat` 也只创建节点而没有设备 I/O；
+- `/mnt` 的 ext4 mount 由启动阶段持有，用户态 `mount(2)`/`umount2(2)` 只支持
+  ramfs 挂载，不能创建或移除 ext4 mount；
+- open 的 ext4 OFD 执行 fstat/fchmod/fchown 时仍按其打开时保存的路径查找；
+  rename/unlink 后这些元数据操作可能不反映原 inode，open 后 unlink 也尚未实现；
+- 精确墙钟时间尚未接入，当前文件时间戳基于单调时钟/开机秒数；
+- 没有 virtio-blk 或真实块设备驱动，ext4 目前只跑在 RAM blockdev 上。
 
 ## 当前能力
 
@@ -197,10 +225,10 @@ ramfs，BusyBox 看到的 `/mnt` 还不是 ext4。下一阶段把 `/mnt/` 接入
 - `kproc` 提供 ELF64 `ET_EXEC` 装载、Linux 风格初始栈（argc/argv/envp/auxv）、
   `brk`/匿名及文件 `mmap`/`mprotect`/`mremap`、Linux 每进程状态、fd 表、进程对象
   和 `fork`/`exec`/`wait`/`exit`。
-- 只读 ramfs：`/`、`/bin`、`/dev`、`/etc`、`/hello`、`/mnt` 等；
+- 只读 ramfs：`/`、`/bin`、`/dev`、`/etc`、`/hello` 等；
   `/etc/passwd`、`/etc/group` 提供 root 用户信息。
-- klwext4 Stage 1：PMM RAM block device、kernel-only `/mnt/` ext4 挂载、allocator/block
-  ops、全局 FS mutex、启动自测和顺序吞吐探针。
+- klwext4 Stage 1 + Stage 2：PMM RAM block device、allocator/block ops、全局 FS
+  spinlock、启动自测和顺序吞吐探针；`/mnt` 是 VFS 挂载的可写 ext4 子树。
 - BusyBox 1.37.0 静态镜像（x86_64 和 AArch64 各一份），使用 standalone shell；
   内嵌 83 个 applet，全部以 `/bin/<applet>` 形式暴露。
 - 用户进程通过 `kproc_process` 管理，`kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）
@@ -209,7 +237,7 @@ ramfs，BusyBox 看到的 `/mnt` 还不是 ext4。下一阶段把 `/mnt/` 接入
   task policy、credentials、process groups、fd 表和 clear_child_tid 都由 `kproc`
   持有。
 - `fork`/`exec`/`wait` 经 `kproc` 与 `ks` host ops 实现；`kproc` 负责地址空间克隆、
-  fd 表复制、ELF/初始栈重建和 `kt` 任务回收。ramfs 只提供文件对象和文件业务，
+  fd 表复制、ELF/初始栈重建和 `kt` 任务回收。ramfs 与 ext4 通过 VFS 提供文件业务，
   文件对象引用由 `kproc_file` 管理。
 - 通过 `ks` 的 `exec_current` 宿主操作和 `kproc_process_exec()` 支持 `execve`，
   可从 shell 执行 `/bin` 下的所有 BusyBox applet。
@@ -227,7 +255,7 @@ src/arch/                   x86_64 与 AArch64 架构入口、trap/CPU/SMP/中�
 src/arch/aarch64/           AArch64 向量、GICv3、初始用户态入口等
 src/core/                   内存、串口、backtrace 和 kalg allocator 适配
 src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
-src/fs/                     ramfs、klwext4 kernel port 和 Stage 1 自测
+src/fs/                     ramfs、VFS、klwext4 kernel port 和 Stage 1 自测
 src/host/                   kb/km/kt/ks host ports 和注册
 src/user/                   kproc host port（页表/任务/镜像装载 glue）和用户模式入口
 targets/                    KPM target 构建图
@@ -249,15 +277,16 @@ third_party/busybox/        BusyBox 源码与构建配置
 - 后台任务和作业控制尚未实现；前台 `fork`/`exec`、管道和多子进程 `wait` 可用。
 - `execve` 目前从 ramfs 加载嵌入的 BusyBox 镜像（`/proc/self/exe` 和 `/bin/*`
   路径），还不支持任意 ELF。
-- rootfs 是只读虚拟 ramfs；文件创建和写入尚未实现，`chdir`/`getcwd` 已有最小实现。
-  `vi` 可以交互查看/编辑内存缓冲区，但 `:w`/`:wq` 会因只读 rootfs 返回 EROFS。
+- `/` 是只读虚拟 ramfs；根目录下文件创建和写入尚未实现，`chdir`/`getcwd` 已有最小实现。
+  `/mnt` 是可写 RAM-backed ext4。因此 `vi` 在根目录下仍不能保存，需后续切换 rootfs。
 - `/proc` 尚未实现，`ps`、`free` 等依赖 `/proc` 的 applet 会报告缺失；
   `ifconfig`、`ip`、`ping`、`nc`、`route`、`wget` 等网络 applet 需要后续 host net。
 - 当前嵌入的 BusyBox 配置包含 83 个 applet；`df`、`ln` 等未编入，需要重新构建
   BusyBox 镜像。
 - `TIOCGPGRP`、`getpgrp`、`setpgid` 等作业控制接口未实现，因此交互 shell 启动时会
   显示 `can't access tty; job control turned off`，但命令可以正常运行。
-- 还没有可写用户态文件系统、网络、块设备驱动和通用 VFS；Stage 1 的 ext4 仅在核内挂载。
+- 还没有真实块设备驱动/virtio-blk、网络和完整驱动框架；ext4 仅位于 RAM blockdev，
+  重启后不保留，且 ext4 文件暂不支持 mmap、poll/epoll 语义和 open-unlink。
 
 ## 第三方组件
 

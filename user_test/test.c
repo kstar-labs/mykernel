@@ -197,10 +197,10 @@ static void run_sleep_test(void)
 static void run_mount_test(void)
 {
     static const char source[] = "/bin";
-    static const char target[] = "/mnt";
+    static const char target[] = "/etc";
     static const char fstype[] = "ramfs";
     static const char ext4[] = "ext4";
-    static const char target_sh[] = "/mnt/sh";
+    static const char target_sh[] = "/etc/sh";
     static const char ok[] = "mount-ok\n";
     static const char fail[] = "mount-failed\n";
     int fd;

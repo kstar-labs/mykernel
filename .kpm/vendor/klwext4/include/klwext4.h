@@ -20872,10 +20872,31 @@ static int write_bgroups(struct ext4_blockdev *bd, struct fs_aux_info *aux_info,
 		uint32_t blk_off = 0;
 
 		bg_desc = (void *)(aux_info->bg_desc_blk + k * dsc_size);
-		bg_free_blk = info->blocks_per_group -
-				aux_info->inode_table_blocks;
+		{
+			uint32_t group_blocks = info->blocks_per_group;
 
-		bg_free_blk -= 2;
+			/*
+			 * The final block group can be shorter than the
+			 * configured blocks_per_group. Use its real size when
+			 * computing the free-block count; otherwise small
+			 * filesystems report more free blocks than exist.
+			 */
+			if (i == (aux_info->groups - 1U)) {
+				uint64_t group_start =
+					aux_info->first_data_block +
+					(uint64_t)i * info->blocks_per_group;
+
+				if (aux_info->len_blocks > group_start) {
+					uint64_t actual =
+						aux_info->len_blocks - group_start;
+
+					if (actual < group_blocks)
+						group_blocks = (uint32_t)actual;
+				}
+			}
+			bg_free_blk = group_blocks -
+				      aux_info->inode_table_blocks - 2U;
+		}
 		blk_off += aux_info->bg_desc_blocks;
 
 		if (i == (aux_info->groups - 1))

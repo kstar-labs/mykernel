@@ -12,6 +12,8 @@ struct kproc_process;
 
 void ramfs_init(void);
 int ramfs_get_file(const char *path, const uint8_t **data, uint64_t *size);
+bool ramfs_fd_is_ramfs(int fd);
+int64_t ramfs_fd_dir_path(int fd, char *buf, uint64_t size);
 int ramfs_get_file_at(int dirfd, const char *path,
                       const uint8_t **data, uint64_t *size);
 /* Install stdin/stdout/stderr for a new kproc process. */

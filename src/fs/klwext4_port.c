@@ -11,6 +11,8 @@
 
 #include "klwext4.h"
 
+#include "vfs.h"
+
 #define KLWEXT4_RAM_DISK_MIB   16U
 #define KLWEXT4_SECTOR_SIZE    512U
 #define KLWEXT4_MOUNT_POINT    "/mnt/"
@@ -24,7 +26,7 @@ struct klwext4_alloc_header {
 };
 
 struct mykernel_klwext4_state {
-    kt_mutex_t lock;
+    kt_spinlock_t lock;
     bool lock_ready;
     bool ready;
     bool disk_allocated;
@@ -199,12 +201,12 @@ static int ram_write(void *ctx, uint64_t block, const void *buf, uint32_t count)
 
 void mykernel_klwext4_lock(void)
 {
-    kt_mutex_lock(&g_klwext4.lock);
+    kt_spin_lock(&g_klwext4.lock);
 }
 
 void mykernel_klwext4_unlock(void)
 {
-    kt_mutex_unlock(&g_klwext4.lock);
+    kt_spin_unlock(&g_klwext4.lock);
 }
 
 static void init_failure(const char *what, int rc)
@@ -218,6 +220,7 @@ static void init_failure(const char *what, int rc)
 
 static void init_cleanup_locked(void)
 {
+    (void)vfs_umount_ext4(KLWEXT4_MOUNT_POINT);
     if (g_klwext4.mounted) {
         (void)ext4_umount(KLWEXT4_MOUNT_POINT);
         g_klwext4.mounted = false;
@@ -246,7 +249,7 @@ bool mykernel_klwext4_init(void)
         return true;
 
     if (!g_klwext4.lock_ready) {
-        kt_mutex_init(&g_klwext4.lock);
+        kt_spinlock_init(&g_klwext4.lock);
         g_klwext4.lock_ready = true;
     }
 
@@ -311,6 +314,14 @@ bool mykernel_klwext4_init(void)
     }
     g_klwext4.mounted = true;
 
+    rc = vfs_mount_ext4(KLWEXT4_MOUNT_POINT);
+    if (rc < 0) {
+        init_failure("vfs_mount_ext4", rc);
+        init_cleanup_locked();
+        mykernel_klwext4_unlock();
+        return false;
+    }
+
     mykernel_klwext4_unlock();
     g_klwext4.ready = true;
     kb_debug_puts("klwext4: ram0 ");
@@ -318,5 +329,6 @@ bool mykernel_klwext4_init(void)
     kb_debug_puts(" MiB mounted at ");
     kb_debug_puts(KLWEXT4_MOUNT_POINT);
     kb_debug_puts("\n");
+    kb_debug_puts("klwext4: vfs /mnt ready\n");
     return true;
 }
