@@ -10,14 +10,14 @@ name = "x86_64-qemu-q35-multiboot1"
 arch = "x86_64"
 platform = "qemu-q35"
 boot = "multiboot1"
-config_hash = "c771888962811d27aa5c695b028574f285856753fd0497d8c2a08e67180c832c"
+config_hash = "400dc0fe9e4cc3eaa46d44f0d0ea8c027ab2fed2b7c8fccbe4b476902f200a28"
 
 [[target]]
 name = "aarch64-qemu-virt"
 arch = "aarch64"
 platform = "qemu-virt"
 boot = "arm64-image"
-config_hash = "e9af4cb8fd0a98bf299bf9f01e177dbe26530db41dd66935441bba37f8ed3667"
+config_hash = "54ff12553cdd8b0a6cd94cebe247b6f4bd8d45c35233f33436ebff70dc304b7a"
 
 [[package]]
 name = "kb"
@@ -130,6 +130,22 @@ include = ["include"]
 build_cflags = []
 build_sources = ["kpm/ks_impl.c", "kpm/ks_host_defaults.c", "build/kpm/ks_host_ops.c"]
 manifest_hash = "785d65522a00136275cf4d04c039c5205e18bfef23af1b8c6049e00f6dbf2a64"
+
+[[package]]
+name = "klwext4"
+version = "0.1.0"
+license = "BSD-3-Clause"
+contract = "klwext4-host-1"
+repository = "https://github.com/kstar-labs/klwext4"
+source = "path:../klwext4"
+source_commit = "fe202d2206268331237f63ea258a6a5811a75f6a"
+source_dirty = false
+generator = ["make", "single-header"]
+generator_version = "0.1.0"
+include = ["include"]
+build_cflags = []
+build_sources = ["kpm/klwext4_impl.c"]
+manifest_hash = "1773d6a62d32151a412ce155f893c397f74b3b78bde817828110fc831733de08"
 
 [[artifact]]
 package = "kb"
@@ -257,6 +273,18 @@ path = "build/kpm/ks_host_ops.c"
 sha256 = "950dbdda00ad1eb376aaf393d5a774e1c0c7382a4fbb810bb19f09305cb5ed00"
 size = 5281
 
+[[artifact]]
+package = "klwext4"
+path = "include/klwext4.h"
+sha256 = "4ecc64e9932c1690655f286c9a545b49cf6091cea33985bc960eaf310352cc8b"
+size = 633396
+
+[[artifact]]
+package = "klwext4"
+path = "kpm/klwext4_impl.c"
+sha256 = "2cc9766f0a452da2087c15d08aee089a8a3985512fab59f9bdd35311a59373ee"
+size = 96
+
 [[dependency]]
 package = "kb"
 name = "ktypes"
@@ -298,3 +326,9 @@ package = "ks"
 name = "kproc"
 constraint = "^0.4"
 resolved = "0.4.0"
+
+[[dependency]]
+package = "klwext4"
+name = "ktypes"
+constraint = "^0.1"
+resolved = "0.1.0"

@@ -67,7 +67,7 @@ format = "elf"
 [[compile_group]]
 name = "hello"
 sources = ["src"]
-deps = ["kb", "km", "kt", "ks", "kproc", "kalg"]
+deps = ["kb", "km", "kt", "ks", "kproc", "kalg", "klwext4"]
 needs = ["user_test"]
 profile = "kernel"
 include = [

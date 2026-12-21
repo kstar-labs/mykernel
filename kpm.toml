@@ -35,3 +35,8 @@ source = "git:https://github.com/kstar-labs/kproc#16fd4fc2eda8671d38ed2509fa42c6
 [[package]]
 name = "ks"
 source = "git:https://github.com/kstar-labs/ks#ccfe1e195c1b7cc2d349d53cd6b1b42135613a9a"
+
+# Local klwext4 checkout: promote to git once the package is published.
+[[package]]
+name = "klwext4"
+source = "path:../klwext4"

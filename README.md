@@ -1,6 +1,6 @@
 # mykernel
 
-这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc` / `kalg`）逐步实现的测试 kernel。目前可以做到：
+这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc` / `kalg` / `klwext4`）逐步实现的测试 kernel。目前可以做到：
 
 - 从 Multiboot1 启动到高半区 x86_64 内核；AArch64 从 QEMU virt 的 raw ARM64 Image 启动到高半区内核；
 - 启动 4 个 CPU 并运行 `kt` 调度器；
@@ -9,6 +9,8 @@
 - `kproc` 持有 Linux 每进程状态（signal/futex/task policy/credentials/process groups）、fd 表、文件对象引用和用户区 mmap/mremap；
 - 通过 `ks` 分发 Linux syscall；
 - 提供只读 ramfs（作为 host 文件对象和业务实现）；
+- 完成 klwext4 Stage 1：16 MiB RAM block device、核内 `/mnt/` ext4 挂载、启动自测和
+  4 MiB 顺序读写探针；
 - 由 `kproc_process` + `kt task_ext` 管理用户任务，支持 `fork`/`execve`/`wait`/`exit`；
 - 启动可交互 BusyBox shell；嵌入的 83 个 applet 都暴露在 `/bin/` 下。
 
@@ -41,10 +43,13 @@ boot
 仓库已经包含构建所需的 `.kpm/vendor/` 生成头；不需要先执行 `kpm sync`。默认 target 是
 `x86_64-qemu-q35-multiboot1`；AArch64 target 名为 `aarch64-qemu-virt`。
 
-`kb`、`km`、`kt`、`kproc`、`ks`、`kalg` 的单头实现单元由各自 package 的 `[build].sources`
-提供。`kpm sync` 会把它们 stage 到 `.kpm/vendor/<package>/kpm/`，构建时自动加入依赖
-该包的 compile group，因此源码树中不再保存 `*_impl.c`。`ks` 的实现源仍依赖 mykernel
-提供的 `src/host/ks_shim.h`。
+`kb`、`km`、`kt`、`kproc`、`ks`、`kalg`、`klwext4` 的单头实现单元由各自 package 的
+`[build].sources` 提供。`kpm sync` 会把它们 stage 到 `.kpm/vendor/<package>/kpm/`，
+构建时自动加入依赖该包的 compile group，因此源码树中不再保存 `*_impl.c`。`ks` 的
+实现源仍依赖 mykernel 提供的 `src/host/ks_shim.h`。
+
+`klwext4` 目前通过本地路径 `../klwext4` 引入，vendor 中已经包含生成头；包发布到
+远端后把 `kpm.toml` 中的 source 改为对应 Git commit 即可。
 
 `ks` 的 memory/task/file/system/log 五组 host ops 都由 ks package 的
 `host_contract.toml` 生成固定符号名的函数指针表和 `ks_host_ops_register()`。
@@ -121,6 +126,12 @@ kt: AP schedulers online
 kt: controller enqueued
 kt: workers joined, cpu mask=0x000000000000000f
 kt: kt demo complete
+klwext4: stage 1 start
+klwext4: ram0 0x0000000000000010 MiB mounted at /mnt/
+klwext4: selftest PASS
+klwext4: perf seq_write bytes=4194304 ns=... MiB/s=...
+klwext4: perf seq_read bytes=4194304 ns=... MiB/s=...
+klwext4: stage 1 PASS
 kt: entering embedded user ELF
 ~ # ls
 bin  dev  etc  hello  mnt
@@ -149,6 +160,30 @@ kt: entering embedded user ELF
 aarch64-usertest-ok
 ```
 
+## klwext4 Stage 1
+
+`klwext4` 已作为 KPM 包接入两个 target，源码入口在：
+
+```text
+src/fs/klwext4_port.c      allocator ops、RAM block ops、全局 kt_mutex、mkfs/mount
+src/fs/klwext4_selftest.c  启动自测和 4 MiB 顺序读写探针
+```
+
+Stage 1 的行为：
+
+- 从 PMM 分配 16 MiB RAM，注册为 `ram0`（512 字节扇区）；
+- allocator 使用 `klwext4_ops` 桥接 `mykernel_kmalloc`/`kfree`，带隐藏 size header
+  以支持 `realloc`；
+- 块设备使用 `klwext4_block_ops`，实现扇区读写回调和范围检查；
+- 所有 ext4 调用由一把全局 `kt_mutex_t` 串行化；
+- 启动时执行 `ext4_mkfs`，挂载到 `/mnt/`，运行文件读写、rename、目录扫描和删除
+  自测，然后运行 4 MiB 顺序写/读探针；
+- 为容纳 lwext4 的 64-block bcache，`km` slab 的 `max_large` 从 16 提升到 128。
+
+当前 ext4 仍然只是**内核内部的 Stage 1 挂载**：`ks_host_file_*` 继续转发到
+ramfs，BusyBox 看到的 `/mnt` 还不是 ext4。下一阶段把 `/mnt/` 接入 VFS 后才会对
+用户态可见。RAM 盘也还不能持久化，真实块设备需要后续 virtio-blk。
+
 ## 当前能力
 
 - x86_64，Multiboot1，QEMU q35，4 个 CPU；AArch64，QEMU virt raw ARM64 Image，GICv3，4 个 CPU。
@@ -164,6 +199,8 @@ aarch64-usertest-ok
   和 `fork`/`exec`/`wait`/`exit`。
 - 只读 ramfs：`/`、`/bin`、`/dev`、`/etc`、`/hello`、`/mnt` 等；
   `/etc/passwd`、`/etc/group` 提供 root 用户信息。
+- klwext4 Stage 1：PMM RAM block device、kernel-only `/mnt/` ext4 挂载、allocator/block
+  ops、全局 FS mutex、启动自测和顺序吞吐探针。
 - BusyBox 1.37.0 静态镜像（x86_64 和 AArch64 各一份），使用 standalone shell；
   内嵌 83 个 applet，全部以 `/bin/<applet>` 形式暴露。
 - 用户进程通过 `kproc_process` 管理，`kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）
@@ -190,7 +227,7 @@ src/arch/                   x86_64 与 AArch64 架构入口、trap/CPU/SMP/中�
 src/arch/aarch64/           AArch64 向量、GICv3、初始用户态入口等
 src/core/                   内存、串口、backtrace 和 kalg allocator 适配
 src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
-src/fs/                     ramfs 文件对象和文件业务实现
+src/fs/                     ramfs、klwext4 kernel port 和 Stage 1 自测
 src/host/                   kb/km/kt/ks host ports 和注册
 src/user/                   kproc host port（页表/任务/镜像装载 glue）和用户模式入口
 targets/                    KPM target 构建图
@@ -220,13 +257,13 @@ third_party/busybox/        BusyBox 源码与构建配置
   BusyBox 镜像。
 - `TIOCGPGRP`、`getpgrp`、`setpgid` 等作业控制接口未实现，因此交互 shell 启动时会
   显示 `can't access tty; job control turned off`，但命令可以正常运行。
-- 还没有可写文件系统、网络、块设备和通用驱动框架。
+- 还没有可写用户态文件系统、网络、块设备驱动和通用 VFS；Stage 1 的 ext4 仅在核内挂载。
 
 ## 第三方组件
 
 - BusyBox 1.37.0（x86_64 与 AArch64 静态镜像）：GPLv2；见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc`、`kalg` 生成头：请查看各自
-  上游仓库的许可证和源码。
+- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc`、`kalg`、`klwext4` 生成头：请查看各自
+  上游仓库的许可证和源码；`klwext4` 使用 BSD-3-Clause，本地 checkout 为 `../klwext4`。
 
 ## License
 

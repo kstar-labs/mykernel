@@ -10,8 +10,8 @@
 ## KPM package artifacts
 
 `.kpm/vendor/` contains generated single-header artifacts from the
-`kb`, `ktypes`, `km`, `kt`, `ks` and `kproc` projects.  See their upstream repositories
-for source and license details:
+`kb`, `ktypes`, `km`, `kt`, `ks`, `kproc`, `kalg` and `klwext4` projects.
+See their upstream repositories for source and license details:
 
 - https://github.com/kstar-labs/kb
 - https://github.com/kstar-labs/ktypes
@@ -19,3 +19,6 @@ for source and license details:
 - https://github.com/kstar-labs/kt
 - https://github.com/kstar-labs/ks
 - https://github.com/kstar-labs/kproc
+- https://github.com/kstar-labs/kalg
+- https://github.com/kstar-labs/klwext4 (local checkout `../klwext4`; BSD-3-Clause,
+  derived from the Avatar OS lwext4 fork; see `../klwext4/PROVENANCE.md`)

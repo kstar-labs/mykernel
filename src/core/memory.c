@@ -279,7 +279,10 @@ void memory_init(const struct kb_boot_info *boot)
         slab_config.slab_order = 1U;
         slab_config.max_order = 4U;
         slab_config.max_slabs = 64U;
-        slab_config.max_large = 16U;
+        /* klwext4's 64-block bcache allocates one 4 KiB buffer per large
+         * allocation record. Leave headroom for filesystem metadata and
+         * temporary buffers in addition to the cache. */
+        slab_config.max_large = 128U;
         status = km_slab_metadata_size(&slab_config, &required);
         if (status != KM_OK)
             memory_fail("slab metadata size", status);

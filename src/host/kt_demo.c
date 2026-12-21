@@ -11,6 +11,8 @@
  */
 #include "kt_demo.h"
 
+#include "klwext4_port.h"
+
 #include "cpu.h"
 #include "idt.h"
 #include "kb.h"
@@ -79,6 +81,16 @@ static void controller_entry(void *arg)
         kb_system_poweroff();
     }
     kb_debug_puts("kt: kt demo complete\n");
+    kb_debug_puts("klwext4: stage 1 start\n");
+    if (!mykernel_klwext4_init()) {
+        kb_debug_puts("klwext4: stage 1 init failed\n");
+        kb_system_poweroff();
+    }
+    if (!mykernel_klwext4_selftest()) {
+        kb_debug_puts("klwext4: stage 1 selftest failed\n");
+        kb_system_poweroff();
+    }
+    kb_debug_puts("klwext4: stage 1 PASS\n");
     kb_debug_puts("kt: entering embedded user ELF\n");
     {
         int status = user_process_run_init();
