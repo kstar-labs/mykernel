@@ -10,14 +10,14 @@ name = "x86_64-qemu-q35-multiboot1"
 arch = "x86_64"
 platform = "qemu-q35"
 boot = "multiboot1"
-config_hash = "d6182e74fa029686cbaa31056dfc7f43af3a1602877f350721c83af565af6ca6"
+config_hash = "5b0d0fe3d0481f3f6fe37f9ef73fcfe1cd29ab18e1e567fe63a54f6ce5909474"
 
 [[target]]
 name = "aarch64-qemu-virt"
 arch = "aarch64"
 platform = "qemu-virt"
 boot = "arm64-image"
-config_hash = "13ef471b0da8d424757634c8577dd6c75370515e1ca29bbbd4d2f580c76df030"
+config_hash = "27e0b0a74f103fa3b1b5be0c6523dd132b182bdbe44a59f07c9050e41d49fb3a"
 
 [[package]]
 name = "kb"

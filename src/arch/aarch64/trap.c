@@ -10,6 +10,7 @@
 #include "ks_shim.h"
 #include "ks.h"
 #include "syscall.h"
+#include "user_process.h"
 
 extern char mykernel_aarch64_vectors[];
 
@@ -168,6 +169,26 @@ void mykernel_aarch64_handle_el0_irq(struct trap_frame *frame)
 
 void mykernel_syscall_dispatch(struct trap_frame *frame)
 {
+    uint64_t nr = frame->r[8];
+
+    /*
+     * ks currently returns ENOSYS for the interval timers. Handle them here
+     * because BusyBox ping uses alarm()/setitimer(ITIMER_REAL) to schedule its
+     * next echo request.
+     */
+    if (nr == 102U) {
+        frame->r[0] = (uint64_t)(int64_t)user_process_itimer_syscall(
+            (int)frame->r[0], NULL, (void *)(uintptr_t)frame->r[1], true);
+        signal_deliver_from_trap((void *)frame);
+        return;
+    }
+    if (nr == 103U) {
+        frame->r[0] = (uint64_t)(int64_t)user_process_itimer_syscall(
+            (int)frame->r[0], (const void *)(uintptr_t)frame->r[1],
+            (void *)(uintptr_t)frame->r[2], false);
+        signal_deliver_from_trap((void *)frame);
+        return;
+    }
     ks_handler((trap_frame_t *)frame);
 }
 

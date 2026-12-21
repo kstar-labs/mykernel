@@ -1,0 +1,12 @@
+#ifndef MYKERNEL_VIRTIO_NET_H
+#define MYKERNEL_VIRTIO_NET_H
+
+#include "ktypes.h"
+
+/* Probe the platform virtio-net transport and add an lwIP Ethernet netif. */
+bool mykernel_virtio_net_init(void);
+
+/* Poll received frames (called with the klwip lock held). */
+uint32_t mykernel_virtio_net_poll_rx(void);
+
+#endif /* MYKERNEL_VIRTIO_NET_H */

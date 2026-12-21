@@ -4,14 +4,20 @@
 #include "ktypes.h"
 
 /*
- * klwip kernel integration (stage 1):
+ * klwip kernel integration:
  *   - host ops for time and assertion
- *   - lwIP stack initialization with the built-in loopback netif
- *   - loopback-only smoke test
- *
- * There is no Ethernet NIC port or ks socket host-net backend yet.
+ *   - lwIP stack initialization with loopback and, when present, VirtIO-Net
+ *   - ks host-net socket backend used by the user syscall layer
+ *   - loopback-only protocol smoke test
  */
 bool mykernel_klwip_init(void);
 bool mykernel_klwip_selftest(void);
+
+/* Serialize every lwIP entry point (host syscalls and future poll workers). */
+void mykernel_klwip_lock(void);
+void mykernel_klwip_unlock(void);
+
+/* Poll the NIC RX queue and then lwIP timers/loopback. Lock must be held. */
+void mykernel_klwip_poll(void);
 
 #endif /* MYKERNEL_KLWIP_PORT_H */

@@ -11,7 +11,7 @@
 - 提供只读 ramfs（作为 host 文件对象和业务实现）；
 - 完成 klwext4 Stage 1 + Stage 2：16 MiB RAM block device、核内 ext4 挂载、VFS
   分发和 `/mnt` 用户态读写；启动时运行自测和 4 MiB 顺序读写探针；
-- 完成 klwip Stage 1：接入 lwIP 2.2.0，初始化 loopback 协议栈并运行 UDP loopback 自测；
+- 完成 klwip 网络栈：lwIP 2.2.0、VirtIO-Net（x86_64 PCI / AArch64 MMIO）、ks socket host ops，并可用 BusyBox `ping`；
 - 由 `kproc_process` + `kt task_ext` 管理用户任务，支持 `fork`/`execve`/`wait`/`exit`；
 - 启动可交互 BusyBox shell；嵌入的 83 个 applet 都暴露在 `/bin/` 下。
 
@@ -134,16 +134,22 @@ klwext4: selftest PASS
 klwext4: perf seq_write bytes=4194304 ns=... MiB/s=...
 klwext4: perf seq_read bytes=4194304 ns=... MiB/s=...
 klwext4: stage 1 PASS
-klwip: stage 1 start
+klwip: selftest start
 klwip: loopback stack ready
-klwip: stage 1 PASS
+virtio-net: mac=52:54:00:12:34:56 ip=10.0.2.15/24
+klwip: selftest PASS
 kt: entering embedded user ELF
 ~ # ls
 bin  dev  etc  hello  mnt
 ~ # pwd
 /
-~ # echo done
-done
+~ # ping -c 2 10.0.2.2
+PING 10.0.2.2 (10.0.2.2): 56 data bytes
+64 bytes from 10.0.2.2: seq=0 ttl=255 time=... ms
+64 bytes from 10.0.2.2: seq=1 ttl=255 time=... ms
+
+--- 10.0.2.2 ping statistics ---
+2 packets transmitted, 2 packets received, 0% packet loss
 ~ # exit
 ks: user exit status=0x0000000000000000
 ```
@@ -217,31 +223,43 @@ Stage 2 把该挂载暴露给用户态：
 - 精确墙钟时间尚未接入，当前文件时间戳基于单调时钟/开机秒数；
 - 没有 virtio-blk 或真实块设备驱动，ext4 目前只跑在 RAM blockdev 上。
 
-## klwip Stage 1
+## klwip 网络栈与 VirtIO-Net
 
-`klwip` 已作为 KPM 包接入两个 target，源码入口在：
+`klwip` 已作为 KPM 包接入两个 target，网络源码入口在：
 
 ```text
-src/net/klwip_port.c       host ops（now_ms/assert）、klwip_init
+src/net/klwip_port.c       host ops（now_ms/assert）、lwIP 初始化、锁和网络 poll
 src/net/klwip_selftest.c   UDP loopback 自测
+src/net/klwip_socket.c     ks host-net ops（当前为 AF_INET/SOCK_RAW/ICMP）
+src/net/virtio_net.c       legacy VirtIO-Net 驱动（x86_64 PCI / AArch64 MMIO）
 ```
 
-Stage 1 的行为：
+当前行为：
 
-- 依赖 `klwip` 0.1.0；lwIP 2.2.0 的 NO_SYS IPv4 raw API 和 loopback netif 在启动时初始化；
+- 依赖 `klwip` 0.1.0；lwIP 2.2.0 的 NO_SYS IPv4 raw API 在启动时初始化，loopback 始终存在；
 - `now_ms` 使用 `kt_time_now_ns() / 1e6`，随机数使用库内 xorshift32，断言失败时打印并关机；
-- 启动时发送一个 UDP 数据报到 `127.0.0.1`，通过 `klwip_poll()` 驱动 loopback 并验证
-  回调收到的 payload；
-- 当前还没有网卡驱动，也没有启用 `KS_ENABLE_NET` 或注册 `ks_host_net_ops`；用户态
-  `socket()` 等系统调用仍返回 ENOSYS。
+- 网卡使用 legacy VirtIO：
+  - x86_64 q35 使用 `virtio-net-pci-transitional` 的 I/O BAR0；
+  - AArch64 virt 使用 `virtio-net-device` 的 virtio-mmio（legacy 布局）；
+  - 两边的 RX/TX 队列都采用轮询，不接中断；队列大小按 x86 legacy PCI 的 256 项配置；
+  - 固定网络配置为 `10.0.2.15/24`，默认网关 `10.0.2.2`；
+  - `kpm run` 自动加入 `-netdev user,id=net0` 和对应 VirtIO-Net 设备；
+- 打开 `KS_ENABLE_NET=1`，启动时通过 `ks_set_net_ops()` 注册 host-net 后端；
+  socket fd 是普通 `kproc_file`，因此 `dup`/`dup2`/`fork`/`close` 走现有 fd 生命周期；
+- 当前只实现 `AF_INET` + `SOCK_RAW` + `ICMP`，足够支持 BusyBox `ping`：
+  - `ping -c 2 127.0.0.1` 走 loopback；
+  - `ping -c 2 10.0.2.2` 走 VirtIO-Net 和 QEMU user networking；
+- `ks` 的 `setitimer`/`getitimer` 仍返回 `ENOSYS`，mykernel 在两个架构的 syscall 分发入口
+  拦截这两个号，在 `user_process` 中保存 ITIMER_REAL 状态；阻塞 socket 等待路径会检查
+  到期并投递 `SIGALRM`。这是为了支持 BusyBox `ping` 的周期性发包和超时。
 
-后续接入顺序是：
+尚未实现：
 
-1. 为 x86_64 q35 增加 virtio-net-pci 驱动，为 AArch64 virt 增加 virtio-net-mmio 驱动，
-   并在 QEMU run 命令里挂上 `-netdev user`；
-2. 打开 `KS_ENABLE_NET`，用 lwIP raw API 实现 `struct ks_host_net_ops`，让 socket fd
-   进入 `kproc` fd 表，并补上阻塞等待/网络轮询；
-3. 再接 BusyBox 的 `ifconfig`、`ping`、`nc`、`wget` 等 applet。
+- TCP/UDP socket、DHCP、IPv6；
+- `ifconfig`/`ip`/`route` 需要的 socket ioctl 和 `/proc/net`；`nc`/`wget` 需要的 TCP/UDP；
+- 网卡中断、独立网络轮询任务和后台收包；目前 RX 在 socket 阻塞等待中主动 poll；
+- `setitimer` 目前只支持 ITIMER_REAL，且到期检查发生在阻塞 socket 等待路径，而不是通用
+  内核定时器。
 
 ## 当前能力
 
@@ -260,8 +278,8 @@ Stage 1 的行为：
   `/etc/passwd`、`/etc/group` 提供 root 用户信息。
 - klwext4 Stage 1 + Stage 2：PMM RAM block device、allocator/block ops、全局 FS
   mutex、启动自测和顺序吞吐探针；`/mnt` 是 VFS 挂载的可写 ext4 子树。
-- klwip Stage 1：lwIP 2.2.0 IPv4 raw API、loopback netif 和启动 UDP 自测；尚无网卡驱动和
-  ks socket host-net 后端。
+- klwip 网络：lwIP 2.2.0 IPv4 raw API、loopback、VirtIO-Net（PCI/MMIO 轮询）、
+  `ks` host-net raw ICMP socket 和 `ping`；固定 IP 为 `10.0.2.15/24`，网关 `10.0.2.2`。
 - BusyBox 1.37.0 静态镜像（x86_64 和 AArch64 各一份），使用 standalone shell；
   内嵌 83 个 applet，全部以 `/bin/<applet>` 形式暴露。
 - 用户进程通过 `kproc_process` 管理，`kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）
@@ -290,7 +308,7 @@ src/core/                   内存、串口、backtrace 和 kalg allocator 适�
 src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
 src/fs/                     ramfs、VFS、klwext4 kernel port 和 Stage 1 自测
 src/host/                   kb/km/kt/ks host ports 和注册
-src/net/                    klwip host ops、lwIP 初始化和 loopback 自测
+src/net/                    klwip host ops、lwIP 初始化、socket 层、VirtIO-Net 和自测
 src/user/                   kproc host port（页表/任务/镜像装载 glue）和用户模式入口
 targets/                    KPM target 构建图
 linker/                     x86_64 与 AArch64 内核链接脚本
@@ -314,14 +332,15 @@ third_party/busybox/        BusyBox 源码与构建配置
 - `/` 是只读虚拟 ramfs；根目录下文件创建和写入尚未实现，`chdir`/`getcwd` 已有最小实现。
   `/mnt` 是可写 RAM-backed ext4。因此 `vi` 在根目录下仍不能保存，需后续切换 rootfs。
 - `/proc` 尚未实现，`ps`、`free` 等依赖 `/proc` 的 applet 会报告缺失；
-  `klwip` 目前只有 loopback 自测，还没有网卡驱动和 `ks_host_net_ops`，因此
-  `ifconfig`、`ip`、`ping`、`nc`、`route`、`wget` 等网络 applet 仍不可用。
+  `ping` 已可用，但 `ifconfig`/`ip`/`route` 仍缺少 socket ioctl 和 `/proc/net`，
+  `nc`/`wget` 需要 TCP/UDP socket，尚未实现。
 - 当前嵌入的 BusyBox 配置包含 83 个 applet；`df`、`ln` 等未编入，需要重新构建
   BusyBox 镜像。
 - `TIOCGPGRP`、`getpgrp`、`setpgid` 等作业控制接口未实现，因此交互 shell 启动时会
   显示 `can't access tty; job control turned off`，但命令可以正常运行。
-- 还没有真实块设备驱动/virtio-blk、网卡驱动和完整驱动框架；ext4 仅位于 RAM blockdev，
-  重启后不保留，且 ext4 文件暂不支持 mmap、poll/epoll 语义和 open-unlink。
+- 还没有真实块设备驱动/virtio-blk；ext4 仅位于 RAM blockdev，重启后不保留，且 ext4
+  文件暂不支持 mmap、poll/epoll 语义和 open-unlink。网络侧只有轮询式 VirtIO-Net 和
+  raw ICMP socket，尚未接入中断和通用后台收包。
 
 ## 第三方组件
 

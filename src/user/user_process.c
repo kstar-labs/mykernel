@@ -40,6 +40,11 @@ struct user_process {
     } ext;
     struct kproc_process *proc;
     struct kt_task_handle self_handle;
+
+    /* POSIX ITIMER_REAL state. Deadlines use kt_time_now_ns(). */
+    bool itimer_armed;
+    uint64_t itimer_interval_ns;
+    uint64_t itimer_deadline_ns;
 };
 
 static const struct kt_task_ext_ops g_user_ext_ops = {
@@ -368,6 +373,134 @@ int ks_host_task_exec_current(int dirfd, const char *path, uint64_t flags,
     default:
         return -KPROC_EFAULT;
     }
+}
+
+struct mykernel_itimer_timeval {
+    int64_t tv_sec;
+    int64_t tv_usec;
+};
+
+struct mykernel_itimer_value {
+    struct mykernel_itimer_timeval it_interval;
+    struct mykernel_itimer_timeval it_value;
+};
+
+static bool mykernel_itimer_tv_to_ns(const struct mykernel_itimer_timeval *tv,
+                                     uint64_t *out)
+{
+    uint64_t usec_ns;
+    uint64_t sec_ns;
+
+    if (tv->tv_sec < 0 || tv->tv_usec < 0 || tv->tv_usec >= 1000000)
+        return false;
+    usec_ns = (uint64_t)tv->tv_usec * 1000ULL;
+    if ((uint64_t)tv->tv_sec > (UINT64_MAX - usec_ns) / 1000000000ULL)
+        return false;
+    sec_ns = (uint64_t)tv->tv_sec * 1000000000ULL;
+    *out = sec_ns + usec_ns;
+    return true;
+}
+
+static void mykernel_itimer_ns_to_tv(uint64_t ns,
+                                     struct mykernel_itimer_timeval *tv)
+{
+    tv->tv_sec = (int64_t)(ns / 1000000000ULL);
+    tv->tv_usec = (int64_t)((ns % 1000000000ULL) / 1000ULL);
+}
+
+static void mykernel_itimer_fill(struct user_process *up, uint64_t now,
+                                 struct mykernel_itimer_value *out)
+{
+    uint64_t remaining = 0U;
+
+    if (up->itimer_armed && up->itimer_deadline_ns > now)
+        remaining = up->itimer_deadline_ns - now;
+    mykernel_itimer_ns_to_tv(up->itimer_interval_ns, &out->it_interval);
+    mykernel_itimer_ns_to_tv(remaining, &out->it_value);
+}
+
+int user_process_itimer_syscall(int which, const void *new_value,
+                                void *old_value, bool get)
+{
+    struct mykernel_itimer_value new_timer;
+    struct mykernel_itimer_value old_timer;
+    struct user_process *up = user_process_from_proc(kproc_process_current());
+    uint64_t new_interval_ns = 0U;
+    uint64_t new_value_ns = 0U;
+    uint64_t now;
+
+    if (which != 0)
+        return -EINVAL;
+    if (up == NULL)
+        return -ESRCH;
+    now = kt_time_now_ns();
+
+    if (get) {
+        if (old_value == NULL)
+            return -EFAULT;
+        mykernel_itimer_fill(up, now, &old_timer);
+        if (copy_to_user_bytes(&old_timer, old_value,
+                               sizeof(old_timer)) < 0)
+            return -EFAULT;
+        return 0;
+    }
+
+    if (new_value == NULL)
+        return -EFAULT;
+    if (copy_from_user_bytes(new_value, &new_timer,
+                             sizeof(new_timer)) < 0)
+        return -EFAULT;
+    if (!mykernel_itimer_tv_to_ns(&new_timer.it_interval,
+                                  &new_interval_ns) ||
+        !mykernel_itimer_tv_to_ns(&new_timer.it_value, &new_value_ns))
+        return -EINVAL;
+
+    if (old_value != NULL) {
+        mykernel_itimer_fill(up, now, &old_timer);
+        if (copy_to_user_bytes(&old_timer, old_value,
+                               sizeof(old_timer)) < 0)
+            return -EFAULT;
+    }
+
+    if (new_value_ns > UINT64_MAX - now)
+        return -EINVAL;
+    up->itimer_interval_ns = new_interval_ns;
+    if (new_value_ns == 0U) {
+        up->itimer_armed = false;
+        up->itimer_deadline_ns = 0U;
+        return 0;
+    }
+    up->itimer_armed = true;
+    up->itimer_deadline_ns = now + new_value_ns;
+    return 0;
+}
+
+bool user_process_itimer_check_current(void)
+{
+    struct kproc_process *proc = kproc_process_current();
+    struct user_process *up = user_process_from_proc(proc);
+    uint64_t now;
+
+    if (up == NULL || !up->itimer_armed)
+        return false;
+    now = kt_time_now_ns();
+    if (now < up->itimer_deadline_ns)
+        return false;
+    if (kproc_process_send_signal((int)proc->pid, 0, KPROC_SIGALRM) != 0)
+        return false;
+
+    if (up->itimer_interval_ns != 0U) {
+        uint64_t interval = up->itimer_interval_ns;
+        uint64_t next = up->itimer_deadline_ns + interval;
+
+        if (next <= now || next < up->itimer_deadline_ns)
+            next = now + interval;
+        up->itimer_deadline_ns = next;
+    } else {
+        up->itimer_armed = false;
+        up->itimer_deadline_ns = 0U;
+    }
+    return true;
 }
 
 void user_process_context_switch(struct kt_task *prev, struct kt_task *next)

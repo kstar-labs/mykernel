@@ -1,5 +1,5 @@
 /*
- * Stage 1 klwip smoke test: send a UDP datagram to the built-in loopback
+ * klwip protocol smoke test: send a UDP datagram to the built-in loopback
  * netif and verify that lwIP delivers it back to the registered callback.
  */
 #include "klwip_port.h"

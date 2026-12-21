@@ -6,6 +6,7 @@
 #include "ks_shim.h"
 #include "ks.h"
 #include "kt.h"
+#include "user_process.h"
 
 #ifndef MYKERNEL_SYSCALL_TRACE
 #define MYKERNEL_SYSCALL_TRACE 0
@@ -87,6 +88,25 @@ void mykernel_syscall_dispatch(struct trap_frame *frame)
 #if MYKERNEL_SYSCALL_TRACE
     uint64_t nr = frame->rax;
 #endif
+
+    /*
+     * ks currently returns ENOSYS for the interval timers. Handle them here
+     * because BusyBox ping uses alarm()/setitimer(ITIMER_REAL) to schedule its
+     * next echo request.
+     */
+    if (frame->rax == 36U) {
+        frame->rax = (uint64_t)(int64_t)user_process_itimer_syscall(
+            (int)frame->rdi, NULL, (void *)(uintptr_t)frame->rsi, true);
+        signal_deliver_from_trap(frame);
+        return;
+    }
+    if (frame->rax == 38U) {
+        frame->rax = (uint64_t)(int64_t)user_process_itimer_syscall(
+            (int)frame->rdi, (const void *)(uintptr_t)frame->rsi,
+            (void *)(uintptr_t)frame->rdx, false);
+        signal_deliver_from_trap(frame);
+        return;
+    }
 
     ks_handler((trap_frame_t *)frame);
 #if MYKERNEL_SYSCALL_TRACE
