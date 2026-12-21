@@ -144,11 +144,30 @@ void trap_dispatch(struct trap_frame *frame)
     g_irq_depth[cpu]--;
 }
 
+static bool trap_current_is_user_process(void)
+{
+    struct kt_task *task = kt_sched_current();
+
+    return task != NULL && task->ext != NULL &&
+           task->ext->domain == KT_TASK_DOMAIN_UTHREAD;
+}
+
 void trap_return_check(struct trap_frame *frame)
 {
-    if (frame != NULL && (frame->cs & 3U) == 3U)
+    bool from_user = frame != NULL && (frame->cs & 3U) == 3U;
+
+    if (from_user)
         signal_deliver_from_trap(frame);
     if (!kt_preemptible())
+        return;
+
+    /*
+     * A user process interrupted while running in the kernel (syscall or
+     * trap handler) is not preempted here. Timer events still set
+     * need_resched, but the switch happens at the syscall return boundary or
+     * the next user-mode return. Kernel threads remain preemptible.
+     */
+    if (!from_user && trap_current_is_user_process())
         return;
     if (!kt_sched_need_resched())
         return;

@@ -5,6 +5,7 @@
 #include "kb.h"
 #include "ks_shim.h"
 #include "ks.h"
+#include "kt.h"
 
 #ifndef MYKERNEL_SYSCALL_TRACE
 #define MYKERNEL_SYSCALL_TRACE 0
@@ -73,6 +74,12 @@ void mykernel_syscall_init(void)
     syscall_wrmsr(MSR_LSTAR, (uint64_t)(uintptr_t)mykernel_syscall_entry);
     syscall_wrmsr(MSR_FMASK, SYSCALL_FMASK);
     kb_debug_puts("syscall: MSRs configured\n");
+}
+
+void mykernel_syscall_return_check(void)
+{
+    if (kt_preemptible() && kt_sched_need_resched())
+        kt_sched_schedule();
 }
 
 void mykernel_syscall_dispatch(struct trap_frame *frame)

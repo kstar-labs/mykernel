@@ -166,7 +166,7 @@ aarch64-usertest-ok
 `klwext4` 已作为 KPM 包接入两个 target，源码入口在：
 
 ```text
-src/fs/klwext4_port.c      allocator ops、RAM block ops、全局 kt_spinlock、mkfs/mount
+src/fs/klwext4_port.c      allocator ops、RAM block ops、全局 kt_mutex、mkfs/mount
 src/fs/klwext4_selftest.c  启动自测和 4 MiB 顺序读写探针
 src/fs/vfs.c               /mnt 挂载表、ramfs/ext4 分发、ext4 OFD 和元数据转换
 ```
@@ -177,9 +177,7 @@ Stage 1 的行为：
 - allocator 使用 `klwext4_ops` 桥接 `mykernel_kmalloc`/`kfree`，带隐藏 size header
   以支持 `realloc`；
 - 块设备使用 `klwext4_block_ops`，实现扇区读写回调和范围检查；
-- 所有 ext4 调用由一把全局 `kt_spinlock_t` 串行化。使用 spinlock 而不是
-  `kt_mutex` 是因为当前用户 syscall 路径进入时中断处于关闭状态，且 lwext4 的
-  host 回调不睡眠；
+- 所有 ext4 调用由一把全局 `kt_mutex_t` 串行化；
 - 启动时执行 `ext4_mkfs`，挂载到 `/mnt/`，运行文件读写、rename、目录扫描和删除
   自测，然后运行 4 MiB 顺序写/读探针；
 - 为容纳 lwext4 的 64-block bcache，`km` slab 的 `max_large` 从 16 提升到 128。
@@ -188,6 +186,9 @@ Stage 2 把该挂载暴露给用户态：
 
 - `vfs` 用 mount table 将 `/mnt` 路由到 ext4，其余路径继续走 ramfs；
 - `ks_host_file_*` 全部先进入 VFS，再按路径或 fd 所属后端分发；
+- 两个架构的 syscall 入口都在完整保存 trap frame 后打开中断；timer IRQ 只记录
+  `need_resched`，中断返回路径不会抢占用户进程的内核侧（syscall/trap handler），
+  待处理调度在 syscall 返回边界消费；内核线程仍按可抢占模型处理；
 - ext4 打开文件/目录使用独立的 OFD，挂在 `kproc_file` 上；最后一个 fd 引用释放时
   通过 release 回调关闭 ext4 句柄；
 - 支持 `/mnt` 下的 open/read/write/lseek/fstat/getdents64、目录创建删除、rename、
@@ -228,7 +229,7 @@ Stage 2 把该挂载暴露给用户态：
 - 只读 ramfs：`/`、`/bin`、`/dev`、`/etc`、`/hello` 等；
   `/etc/passwd`、`/etc/group` 提供 root 用户信息。
 - klwext4 Stage 1 + Stage 2：PMM RAM block device、allocator/block ops、全局 FS
-  spinlock、启动自测和顺序吞吐探针；`/mnt` 是 VFS 挂载的可写 ext4 子树。
+  mutex、启动自测和顺序吞吐探针；`/mnt` 是 VFS 挂载的可写 ext4 子树。
 - BusyBox 1.37.0 静态镜像（x86_64 和 AArch64 各一份），使用 standalone shell；
   内嵌 83 个 applet，全部以 `/bin/<applet>` 形式暴露。
 - 用户进程通过 `kproc_process` 管理，`kt task_ext`（`KT_TASK_DOMAIN_UTHREAD`）

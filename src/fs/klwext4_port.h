@@ -6,7 +6,7 @@
 /*
  * klwext4 kernel integration:
  *   - host allocator and RAM block-device ops
- *   - one global spinlock around all lwext4 API calls
+ *   - one global mutex around all lwext4 API calls
  *   - a 16 MiB RAM disk formatted and mounted at /mnt/
  *
  * The filesystem remains mounted after initialization. The VFS adapter uses the

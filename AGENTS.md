@@ -22,6 +22,15 @@ out of mykernel rather than reintroducing a hand-written ops table.
 After changing host ops, run `kpm build`, `kpm doctor`, and the x86_64/AArch64 QEMU
 smoke tests. Missing required symbols must fail at link time.
 
+## Syscall and scheduling context
+
+Syscall entry saves the full trap frame and then enables interrupts on both
+x86_64 and AArch64. Timer/reschedule IRQs may run during a syscall, but a user
+process's kernel-side execution is not preempted on the IRQ return path; pending
+scheduling is consumed at the syscall return boundary. Kernel threads remain
+preemptible. Use sleeping `kt_mutex` locks in syscall paths (not long IRQ-off
+spinlock sections), and keep spinlocks IRQ-safe.
+
 ## kalg
 
 `kalg` is a ktypes-only data-structure library. mykernel currently uses

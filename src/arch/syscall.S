@@ -7,6 +7,7 @@
 .section .text
 .code64
 .extern mykernel_syscall_dispatch
+.extern mykernel_syscall_return_check
 .extern g_syscall_kernel_rsp
 .extern g_syscall_user_rsp
 
@@ -42,7 +43,22 @@ mykernel_syscall_entry:
     movq %rsp, %rbp
     andq $-16, %rsp
     movq %rbp, %rdi
+
+    /*
+     * SYSCALL clears IF through MSR_FMASK. The full user trap frame is now
+     * saved, so re-enable IRQs before entering C. Timer IRQs observe the
+     * syscall in kernel mode and only set need_resched. The IRQ return path
+     * defers user-process scheduling; this entry consumes it at the syscall
+     * return boundary below.
+     */
+    sti
     call mykernel_syscall_dispatch
+    cli
+
+    /* Schedule only at the syscall return boundary, with IRQs disabled. */
+    movq %rbp, %rsp
+    andq $-16, %rsp
+    call mykernel_syscall_return_check
     movq %rbp, %rsp
 
     popq %r15

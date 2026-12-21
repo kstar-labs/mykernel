@@ -112,6 +112,24 @@ void mykernel_aarch64_handle_unhandled(struct trap_frame *frame)
     fatal_report("unhandled exception", frame);
 }
 
+static bool current_is_user_process(void)
+{
+    struct kt_task *task = kt_sched_current();
+
+    return task != NULL && task->ext != NULL &&
+           task->ext->domain == KT_TASK_DOMAIN_UTHREAD;
+}
+
+static void irq_enable(void)
+{
+    __asm__ volatile("msr daifclr, #2" ::: "memory");
+}
+
+static void irq_disable(void)
+{
+    __asm__ volatile("msr daifset, #2" ::: "memory");
+}
+
 static void irq_common(struct trap_frame *frame, bool from_user)
 {
     uint32_t cpu = irq_cpu_index();
@@ -120,8 +138,20 @@ static void irq_common(struct trap_frame *frame, bool from_user)
     kt_port_timer_handle_interrupt();
     g_irq_depth[cpu]--;
 
-    if (from_user)
+    if (from_user) {
         signal_deliver_from_trap((void *)frame);
+        if (kt_preemptible() && kt_sched_need_resched())
+            kt_sched_schedule();
+        return;
+    }
+
+    /*
+     * Kernel-side interrupts from a user-process syscall/trap are deferred to
+     * the syscall return boundary or the next user-mode return. Kernel threads
+     * remain preemptible.
+     */
+    if (current_is_user_process())
+        return;
     if (kt_preemptible() && kt_sched_need_resched())
         kt_sched_schedule();
 }
@@ -139,6 +169,10 @@ void mykernel_aarch64_handle_el0_irq(struct trap_frame *frame)
 void mykernel_syscall_dispatch(struct trap_frame *frame)
 {
     ks_handler((trap_frame_t *)frame);
+}
+
+void mykernel_syscall_return_check(void)
+{
     if (kt_preemptible() && kt_sched_need_resched())
         kt_sched_schedule();
 }
@@ -149,7 +183,11 @@ void mykernel_aarch64_handle_el0_sync(struct trap_frame *frame)
 
     __asm__ volatile("mrs %0, esr_el1" : "=r"(esr));
     if (((esr >> 26) & 0x3fU) == EC_SVC64) {
+        /* The full EL0 frame is saved; handle syscalls with IRQs enabled. */
+        irq_enable();
         mykernel_syscall_dispatch(frame);
+        irq_disable();
+        mykernel_syscall_return_check();
         return;
     }
     fatal_report("EL0 synchronous exception", frame);

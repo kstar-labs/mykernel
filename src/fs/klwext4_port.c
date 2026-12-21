@@ -26,7 +26,7 @@ struct klwext4_alloc_header {
 };
 
 struct mykernel_klwext4_state {
-    kt_spinlock_t lock;
+    kt_mutex_t lock;
     bool lock_ready;
     bool ready;
     bool disk_allocated;
@@ -201,12 +201,12 @@ static int ram_write(void *ctx, uint64_t block, const void *buf, uint32_t count)
 
 void mykernel_klwext4_lock(void)
 {
-    kt_spin_lock(&g_klwext4.lock);
+    kt_mutex_lock(&g_klwext4.lock);
 }
 
 void mykernel_klwext4_unlock(void)
 {
-    kt_spin_unlock(&g_klwext4.lock);
+    kt_mutex_unlock(&g_klwext4.lock);
 }
 
 static void init_failure(const char *what, int rc)
@@ -249,7 +249,7 @@ bool mykernel_klwext4_init(void)
         return true;
 
     if (!g_klwext4.lock_ready) {
-        kt_spinlock_init(&g_klwext4.lock);
+        kt_mutex_init(&g_klwext4.lock);
         g_klwext4.lock_ready = true;
     }
 
