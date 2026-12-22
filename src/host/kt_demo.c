@@ -111,6 +111,8 @@ static void controller_entry(void *arg)
     {
         int status = user_process_run_init();
 
+        if (mykernel_klwext4_sync() != 0)
+            kb_debug_puts("klwext4: shutdown sync failed\n");
         kb_debug_puts("ks: user exit status=");
         kb_debug_hex64((uint64_t)(uint32_t)status);
         kb_debug_puts("\n");

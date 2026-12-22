@@ -100,13 +100,14 @@ format = "binary"
 
 [commands]
 run = [
+  "tools/run-qemu.sh",
   "qemu-system-aarch64", "-machine", "virt,gic-version=3",
   "-cpu", "cortex-a53", "-accel", "tcg", "-smp", "4", "-m", "256M",
   "-display", "none", "-monitor", "none", "-no-reboot",
   "-serial", "stdio",
   "-netdev", "user,id=net0",
   "-device", "virtio-net-device,netdev=net0",
-  "-drive", "if=none,id=blk0,format=raw,file=assets/virtio-blk.img,snapshot=on",
+  "-drive", "if=none,id=blk0,format=raw,file=build/virtio-blk.img",
   "-device", "virtio-blk-device,drive=blk0",
   "-kernel", "build/aarch64-hello.bin",
 ]

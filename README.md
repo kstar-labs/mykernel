@@ -205,8 +205,10 @@ src/fs/vfs.c               /mnt 挂载表、ramfs/ext4 分发、ext4 OFD 和元�
 - 为容纳 lwext4 的 64-block bcache，`km` slab 的 `max_large` 从 16 提升到 128。
 
 磁盘镜像、QEMU 参数、请求格式和当前限制见
-[docs/virtio-blk.md](docs/virtio-blk.md)。镜像默认以 `snapshot=on` 运行，写入在
-QEMU 退出后丢弃；去掉 `snapshot=on` 才能验证跨启动持久化。
+[docs/virtio-blk.md](docs/virtio-blk.md)。target 通过 `tools/run-qemu.sh` 把
+`assets/virtio-blk.img` 作为种子复制到 `build/virtio-blk.img`，之后一直使用
+这个工作镜像；用户创建的文件会持久化。删除 `build/virtio-blk.img` 或设置
+`MYKERNEL_RESET_DISK=1` 可恢复种子镜像。
 
 把该挂载暴露给用户态：
 
@@ -228,8 +230,9 @@ QEMU 退出后丢弃；去掉 `snapshot=on` 才能验证跨启动持久化。
 当前边界的要点：
 
 - `/` 仍然是只读 ramfs，`/mnt` 是唯一挂载的 ext4 子树；rootfs 还未切到 ext4；
-- 默认 QEMU target 用 `snapshot=on` 挂载 virtio-blk 镜像，写入在 QEMU 退出后丢弃；
-  去掉 snapshot 才能验证持久化。没有 virtio-blk 时回退到每次启动重新创建的 RAM 盘；
+- QEMU target 使用 `build/virtio-blk.img` 持久化工作副本，`assets/virtio-blk.img`
+  是不变种子；删除工作副本或设置 `MYKERNEL_RESET_DISK=1` 可重置。没有 virtio-blk
+  时回退到每次启动重新创建的 RAM 盘；
 - ext4 文件还不支持文件 mmap，poll/epoll 对 ext4 普通文件的语义也未完整接入；
 - lwext4 的路径查找不解析 symlink；`symlinkat`/`readlinkat` 可以创建/查询链接，
   但 `open` 不会跟随 symlink，`mknodat` 也只创建节点而没有设备 I/O；
@@ -361,7 +364,8 @@ user_test/                  嵌入式测试 ELF 的小程序（x86_64 与 AArch6
 assets/busybox-x86_64       静态 x86_64 BusyBox 镜像
 assets/busybox-aarch64      静态 AArch64 BusyBox 镜像
 assets/virtio-blk.img       20 MiB 测试磁盘（16 MiB ext4 + 4 MiB raw tail）
-tools/make-virtio-blk-image.sh  重建上述测试磁盘
+tools/make-virtio-blk-image.sh  重建上述种子磁盘
+tools/run-qemu.sh           首次把种子复制到 build 工作镜像后启动 QEMU
 third_party/busybox/        BusyBox 源码与构建配置
 .kpm/vendor/                KPM 生成的 k* 单头文件（已 vendored，含 kproc、kalg）
 ```
@@ -387,10 +391,10 @@ third_party/busybox/        BusyBox 源码与构建配置
 - `TIOCGPGRP`、`getpgrp`、`setpgid` 等作业控制接口未实现，因此交互 shell 启动时会
   显示 `can't access tty; job control turned off`，但命令可以正常运行。
 - virtio-blk 已有真实块设备驱动和 ext4 挂载，但当前单请求、单 queue、queue size
-  256，不支持 multiqueue/discard/write-zeroes；默认镜像用 `snapshot=on`，跨启动持久化
-  需要去掉 snapshot。ext4 文件暂不支持 mmap、poll/epoll 语义和 open-unlink。网络侧
-  已接入 legacy INTx/SPI 中断和独立 worker，但还不支持 MSI-X、多队列、
-  `socketpair`/SCM_RIGHTS fd 传递和 `wget` HTTPS。
+  256，不支持 multiqueue/discard/write-zeroes。持久化使用 `build/virtio-blk.img`
+  工作副本；种子 `assets/virtio-blk.img` 不变。ext4 文件暂不支持 mmap、poll/epoll
+  语义和 open-unlink。网络侧已接入 legacy INTx/SPI 中断和独立 worker，但还不支持
+  MSI-X、多队列、`socketpair`/SCM_RIGHTS fd 传递和 `wget` HTTPS。
 
 ## 第三方组件
 

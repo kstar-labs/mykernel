@@ -270,6 +270,20 @@ int mykernel_klwext4_flush_device(void)
     return rc == 0 ? 0 : EIO;
 }
 
+int mykernel_klwext4_sync(void)
+{
+    int rc = EOK;
+
+    if (!g_klwext4.lock_ready || !g_klwext4.ready)
+        return EOK;
+    mykernel_klwext4_lock();
+    rc = ext4_cache_flush(KLWEXT4_MOUNT_POINT);
+    if (rc == EOK)
+        rc = mykernel_klwext4_flush_device();
+    mykernel_klwext4_unlock();
+    return rc;
+}
+
 static void init_failure(const char *what, int rc)
 {
     kb_debug_puts("klwext4: init failed: ");

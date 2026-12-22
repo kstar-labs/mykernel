@@ -22,4 +22,7 @@ void mykernel_klwext4_unlock(void);
 /* Flush the active device cache after ext4_cache_flush(). Lock must be held. */
 int mykernel_klwext4_flush_device(void);
 
+/* Flush ext4 plus the device cache before shutdown. Takes the global lock. */
+int mykernel_klwext4_sync(void);
+
 #endif /* MYKERNEL_KLWEXT4_PORT_H */

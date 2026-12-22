@@ -24,19 +24,20 @@ Rebuild the image with:
 
 ## QEMU wiring
 
-The targets use:
+The targets run through `tools/run-qemu.sh`, which first copies the pristine
+seed `assets/virtio-blk.img` to `build/virtio-blk.img` when the working image does
+not exist. QEMU then uses the working copy:
 
 ```text
--drive if=none,id=blk0,format=raw,file=assets/virtio-blk.img,snapshot=on
+-drive if=none,id=blk0,format=raw,file=build/virtio-blk.img
 ```
 
 plus `virtio-blk-pci-transitional,drive=blk0` on x86_64 and
 `virtio-blk-device,drive=blk0` on AArch64.
 
-`snapshot=on` makes QEMU use a temporary overlay. Writes and flushes reach the
-virtio-blk device and are visible during the boot, but the base image stays
-unchanged after QEMU exits. Remove `snapshot=on` (or use a copy of the image) when
-testing persistence across boots.
+The working image is persistent across QEMU runs; the tracked seed in `assets/`
+is never modified. Delete `build/virtio-blk.img`, or run with
+`MYKERNEL_RESET_DISK=1`, to start again from the seed.
 
 ## Request path
 
@@ -93,11 +94,15 @@ hello from virtio-blk
 user-write
 ```
 
+The controller calls `mykernel_klwext4_sync()` after the user shell exits. This
+runs `ext4_cache_flush()` and then the virtio-blk flush request before poweroff,
+so files created in the shell survive the next boot.
+
 ## Current limits
 
 - one outstanding request per device (no request queueing);
 - no multiqueue, discard, write-zeroes or zone operations;
-- the image is run with `snapshot=on`, so persistence across QEMU runs is not
-  tested by the default target command;
+- persistence is provided by `build/virtio-blk.img`; the seed in `assets/` stays
+  pristine, so delete the build copy to reset the guest filesystem;
 - the raw selftest needs a tail beyond the ext4 filesystem and is skipped if the
   image has no reserved tail.

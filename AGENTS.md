@@ -80,16 +80,20 @@ spinlock sections), and keep spinlocks IRQ-safe.
   chains, `IN`/`OUT`/`FLUSH`), serializes one synchronous request with a
   `kt_mutex`, and waits on a `kt_wait_queue` woken by the block IRQ. The block
   IRQ is vector `0x32` on x86_64 and the virtio-mmio SPI on AArch64.
-- QEMU attaches `assets/virtio-blk.img` through `virtio-blk-pci-transitional`
-  (x86_64) or `virtio-blk-device` (AArch64). The target command uses
-  `snapshot=on`; remove it when testing persistence. Rebuild the image with
-  `tools/make-virtio-blk-image.sh`.
+- `tools/run-qemu.sh` copies the pristine seed `assets/virtio-blk.img` to
+  `build/virtio-blk.img` if the working image is missing, then QEMU attaches
+  that working copy through `virtio-blk-pci-transitional` (x86_64) or
+  `virtio-blk-device` (AArch64). The working image is persistent; reset it by
+  deleting `build/virtio-blk.img` or setting `MYKERNEL_RESET_DISK=1`. Rebuild the
+  seed with `tools/make-virtio-blk-image.sh`.
 - The image is 16 MiB ext4 plus a 4 MiB zero tail. `klwext4_port.c` reads the
   ext4 superblock size and runs the raw write/flush/read selftest only in the
   tail, then mounts `vda` read-write at `/mnt/`. If the device is absent or the
   mount fails, the boot falls back to the RAM `ram0` + `ext4_mkfs` path.
 - `ext4_cache_flush()` is followed by `mykernel_klwext4_flush_device()` in
-  `vfs_fsync()` and the boot selftest. Do not add cache flushes that bypass the
+  `vfs_fsync()` and the boot selftest. The controller also calls
+  `mykernel_klwext4_sync()` after the user shell exits so ext4 data and the device
+  cache are flushed before poweroff. Do not add cache flushes that bypass the
   virtio-blk request path.
 - Legacy virtio-pci exposes the queue size as a device-defined read-only
   register; QEMU reports 256 for both net and block. The transport rejects a
