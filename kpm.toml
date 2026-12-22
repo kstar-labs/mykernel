@@ -36,32 +36,32 @@ source = "git:https://github.com/kstar-labs/kproc#16fd4fc2eda8671d38ed2509fa42c6
 name = "ks"
 source = "git:https://github.com/kstar-labs/ks#ccfe1e195c1b7cc2d349d53cd6b1b42135613a9a"
 
-# Local klwext4 checkout: promote to git once the package is published.
+# ext4 filesystem library.
 [[package]]
 name = "klwext4"
-source = "path:../klwext4"
+source = "git:https://github.com/kstar-labs/klwext4#328d226f646cb0b32d844bd03e33d26a767f2fbc"
 
-# Local klwip checkout: promote to git once the package is published.
+# lwIP network stack library.
 [[package]]
 name = "klwip"
-source = "path:../klwip"
+source = "git:https://github.com/kstar-labs/klwip#1c7667e633708df2dbeb097e4d4744a15bed0da5"
 
-# Local kvirtio checkout: generic virtio device/queue core.
+# Generic virtio device/queue core and legacy virtio bus.
 [[package]]
 name = "kvirtio"
-source = "path:../kvirtio"
+source = "git:https://github.com/kstar-labs/kvirtio#19dbbc1881a7a1e31e1698e7a972cb7d52665eaf"
 
-# Local kd checkout: cross-kernel driver runtime.
+# Cross-kernel driver SDK core.
 [[package]]
 name = "kd"
-source = "path:../kd"
+source = "git:https://github.com/kstar-labs/kd#b5443d4a741ffd90b2fe251f96fecd171ec1a5d7"
 
-# Local virtio-net driver package.
+# Standalone legacy virtio-net driver package.
 [[package]]
 name = "virtio_net"
-source = "path:../virtio_net"
+source = "git:https://github.com/kstar-labs/virtio_net#6afeeec850a67017d409ef81cefe1462c037dfa5"
 
-# Local virtio-block driver package.
+# Standalone legacy virtio-blk driver package.
 [[package]]
 name = "virtio_blk"
-source = "path:../virtio_blk"
+source = "git:https://github.com/kstar-labs/virtio_blk#a95d8084ff858208a2d4a77338814cdcbd744b3e"

@@ -58,7 +58,7 @@ Experiments that were tested and not kept:
 
 The virtio status/feature, split-virtqueue and legacy bus were later extracted
 into the standalone `kvirtio` k* package. The network driver now lives in the
-standalone `../virtio_net` package and publishes a `kd_netdev`;
+standalone `virtio_net` GitHub package and publishes a `kd_netdev`;
 [klwip_port.c](../src/net/klwip_port.c) owns the lwIP netif adapter, worker, lock
 and TX fast path. Hot descriptor/ring operations are `static inline` in the
 kvirtio public header.

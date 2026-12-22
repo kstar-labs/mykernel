@@ -52,8 +52,7 @@ boot
 `*_impl.c`。`ks` 的
 实现源仍依赖 mykernel 提供的 `src/host/ks_shim.h`。
 
-`klwext4`、`klwip`、`kvirtio`、`kd`、`virtio_net`、`virtio_blk` 目前通过本地路径 `../klwext4`、`../klwip`、`../kvirtio`、`../kd`、`../virtio_net`、`../virtio_blk` 引入，vendor 中已经包含生成头；包发布到
-远端后把 `kpm.toml` 中的 source 改为对应 Git commit 即可。
+13 个依赖包都通过 `kpm.toml` 中的 `git:https://github.com/kstar-labs/...#<commit>` 引入，vendor 中已经包含生成头和实现源；因此仓库 clone 下来后不需要先执行 `kpm sync`。升级依赖时更新对应 commit 并重新 `kpm sync`。
 
 `ks` 的 memory/task/file/system/log 五组 host ops 都由 ks package 的
 `host_contract.toml` 生成固定符号名的函数指针表和 `ks_host_ops_register()`。
@@ -282,7 +281,7 @@ src/net/klwip_port.c       lwIP 初始化、kd_netdev class 适配、kd mutex/wo
 src/net/klwip_selftest.c   UDP loopback 自测
 src/net/klwip_socket.c     ks host-net ops（TCP/UDP/RAW ICMP socket）
 src/virtio/kv_platform.c   mykernel kvirtio platform ops 和 IRQ 工厂
-../virtio_net/             legacy virtio-net 驱动包（kd_netdev）
+virtio_net 驱动包           legacy virtio-net（kd_netdev，GitHub 包）
 ```
 
 当前行为：
@@ -429,8 +428,7 @@ third_party/busybox/        BusyBox 源码与构建配置
 - BusyBox 1.37.0（x86_64 与 AArch64 静态镜像）：GPLv2；见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc`、`kalg`、`klwext4`、`klwip`、`kvirtio`、`kd`、`virtio_net`、`virtio_blk` 生成头：
   请查看各自上游仓库的许可证和源码；`klwext4`、`klwip` 使用 BSD-3-Clause，`kvirtio`、`kd`、
-  `virtio_net`、`virtio_blk` 使用 MIT；本地 checkout 分别为 `../klwext4`、`../klwip`、`../kvirtio`、`../kd`、
-  `../virtio_net` 和 `../virtio_blk`。
+  `virtio_net`、`virtio_blk` 使用 MIT；源码分别来自上述 GitHub 仓库。
 
 ## License
 

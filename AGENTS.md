@@ -64,8 +64,8 @@ spinlock sections), and keep spinlocks IRQ-safe.
   `kd_irq` from `kd_device.irq` and never encodes vectors/SPIs.
 - Virtio device state/feature negotiation, split virtqueues and the legacy
   virtio bus live in `kvirtio` 0.2.0. `src/virtio/kv_platform.c` only supplies
-  the platform IRQ factory and AArch64 MMIO slot mapping. `../virtio_net` and
-  `../virtio_blk` are standalone driver packages; they publish class devices and
+  the platform IRQ factory and AArch64 MMIO slot mapping. `virtio_net` and
+  `virtio_blk` are standalone GitHub driver packages; they publish class devices and
   do not include lwIP or klwext4. Do not move net/block protocol semantics or
   lwIP/lwext4 policy into `kvirtio`.
 - `recvmsg` control data is treated by ks as SCM_RIGHTS. `recv_fds` returns zero
