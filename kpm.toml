@@ -45,3 +45,8 @@ source = "path:../klwext4"
 [[package]]
 name = "klwip"
 source = "path:../klwip"
+
+# Local kvirtio checkout: generic virtio device/queue core.
+[[package]]
+name = "kvirtio"
+source = "path:../kvirtio"

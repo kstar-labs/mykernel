@@ -54,6 +54,27 @@ Experiments that were tested and not kept:
 - Explicit `-accel tcg,thread=multi` and `-cpu max` for AArch64 (no stable gain;
   `-cpu max` was slower).
 
+## kvirtio extraction
+
+The virtio status/feature and split-virtqueue core was later extracted into the
+standalone `kvirtio` k* package. mykernel keeps [virtio_transport.c](../src/virtio/virtio_transport.c)
+(legacy PCI/MMIO and IRQ routing) and [virtio_net.c](../src/net/virtio_net.c)
+(netif, buffers, worker wakeup and TX fast path). Hot descriptor/ring operations
+are `static inline` in the kvirtio public header.
+
+A same-host A/B was run with the pre-extraction tree (`4d03700`) and the
+kvirtio tree, both immediately before and after the change:
+
+| Target | pre-kvirtio download | kvirtio download | pre-kvirtio upload | kvirtio upload |
+| --- | --- | --- | --- | --- |
+| x86_64 | 17.3 MB/s | 15.7 MB/s | 12.0 MB/s | 11.4 MB/s |
+| AArch64 | 7.2 MB/s | 6.8 MB/s | 2.4 MB/s | 3.4 MB/s |
+
+These absolute values are lower than the earlier table because the host TCG/CPU
+conditions changed; the pre- and post-extraction runs were back-to-back. The
+differences are within the observed run-to-run spread, and all functional
+network smoke tests passed on both architectures.
+
 ## Remaining bottlenecks
 
 QEMU user networking and TCG scheduling become the dominant limits at the rates

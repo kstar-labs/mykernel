@@ -49,6 +49,11 @@ spinlock sections), and keep spinlocks IRQ-safe.
   GIC SPI `16 + slot`. The IRQ handler clears the device status and wakes the
   `klwip` kernel worker, which is pinned to CPU1 and also polls every 10 ticks
   for lwIP timers.
+- Virtio device state/feature negotiation and split virtqueues live in the
+  `kvirtio` package. `src/virtio/virtio_transport.c` owns legacy PCI/MMIO
+  discovery, register access and IOAPIC/GIC routing. `src/net/virtio_net.c` and
+  future `virtio_blk.c` own only their device-specific protocols. Do not move
+  net/block semantics, IRQ workers or platform transport into `kvirtio`.
 - `recvmsg` control data is treated by ks as SCM_RIGHTS. `recv_fds` returns zero
   fds and forwards the receive; this makes BusyBox `nc -u -l`'s `IP_PKTINFO` +
   `MSG_PEEK` path work without real fd passing. Actual SCM_RIGHTS and socketpair
@@ -60,6 +65,9 @@ spinlock sections), and keep spinlocks IRQ-safe.
   descriptor per frame, and copies pbufs directly into the TX buffer through a
   custom `netif->linkoutput`. The IRQ handler only clears the device status and
   wakes the `klwip` worker; ACKs generated in the worker are not TX-batched.
+  Hot queue operations (`kvirtio_queue_push`, used pop, descriptor alloc/free and
+  IRQ ack) are `static inline` in the kvirtio public header; keep that placement
+  unless a new measurement proves otherwise.
 - `ks` still returns `ENOSYS` for getitimer/setitimer. Both architecture syscall
   dispatchers intercept those numbers and call `user_process_itimer_syscall()`.
   ITIMER_REAL state lives in `user_process`; blocking socket loops and

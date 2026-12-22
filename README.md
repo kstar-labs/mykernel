@@ -1,6 +1,6 @@
 # mykernel
 
-这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc` / `kalg` / `klwext4` / `klwip`）逐步实现的测试 kernel。目前可以做到：
+这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc` / `kalg` / `klwext4` / `klwip` / `kvirtio`）逐步实现的测试 kernel。目前可以做到：
 
 - 从 Multiboot1 启动到高半区 x86_64 内核；AArch64 从 QEMU virt 的 raw ARM64 Image 启动到高半区内核；
 - 启动 4 个 CPU 并运行 `kt` 调度器；
@@ -12,6 +12,7 @@
 - 完成 klwext4 Stage 1 + Stage 2：16 MiB RAM block device、核内 ext4 挂载、VFS
   分发和 `/mnt` 用户态读写；启动时运行自测和 4 MiB 顺序读写探针；
 - 完成 klwip 网络栈：lwIP 2.2.0、VirtIO-Net（x86_64 PCI / AArch64 MMIO，中断 + 独立网络 worker）、ks TCP/UDP/RAW socket，并可用 BusyBox `ping`、`nc` 和 `wget`（HTTP）；
+- 抽出 kvirtio 通用 virtio 核心（status/feature、split virtqueue、avail/used ring、queue setup/notify）；mykernel 只保留 PCI/MMIO transport 和 net 设备语义；
 - 由 `kproc_process` + `kt task_ext` 管理用户任务，支持 `fork`/`execve`/`wait`/`exit`；
 - 启动可交互 BusyBox shell；嵌入的 83 个 applet 都暴露在 `/bin/` 下。
 
@@ -44,12 +45,12 @@ boot
 仓库已经包含构建所需的 `.kpm/vendor/` 生成头；不需要先执行 `kpm sync`。默认 target 是
 `x86_64-qemu-q35-multiboot1`；AArch64 target 名为 `aarch64-qemu-virt`。
 
-`kb`、`km`、`kt`、`kproc`、`ks`、`kalg`、`klwext4`、`klwip` 的单头实现单元由各自 package 的
+`kb`、`km`、`kt`、`kproc`、`ks`、`kalg`、`klwext4`、`klwip`、`kvirtio` 的单头实现单元由各自 package 的
 `[build].sources` 提供。`kpm sync` 会把它们 stage 到 `.kpm/vendor/<package>/kpm/`，
 构建时自动加入依赖该包的 compile group，因此源码树中不再保存 `*_impl.c`。`ks` 的
 实现源仍依赖 mykernel 提供的 `src/host/ks_shim.h`。
 
-`klwext4`、`klwip` 目前通过本地路径 `../klwext4`、`../klwip` 引入，vendor 中已经包含生成头；包发布到
+`klwext4`、`klwip`、`kvirtio` 目前通过本地路径 `../klwext4`、`../klwip`、`../kvirtio` 引入，vendor 中已经包含生成头；包发布到
 远端后把 `kpm.toml` 中的 source 改为对应 Git commit 即可。
 
 `ks` 的 memory/task/file/system/log 五组 host ops 都由 ks package 的
@@ -232,12 +233,15 @@ Stage 2 把该挂载暴露给用户态：
 src/net/klwip_port.c       host ops（now_ms/assert）、lwIP 初始化、锁、IRQ 唤醒和网络 worker
 src/net/klwip_selftest.c   UDP loopback 自测
 src/net/klwip_socket.c     ks host-net ops（TCP/UDP/RAW ICMP socket）
-src/net/virtio_net.c       legacy VirtIO-Net 驱动（x86_64 PCI / AArch64 MMIO）
+src/net/virtio_net.c       VirtIO-Net 设备语义：netif、RX/TX buffer、worker 唤醒
+src/virtio/virtio_transport.c  legacy virtio-pci / virtio-mmio transport 和 IRQ 路由
 ```
 
 当前行为：
 
 - 依赖 `klwip` 0.1.0；lwIP 2.2.0 的 NO_SYS IPv4 raw API 在启动时初始化，loopback 始终存在；
+- virtio 设备状态/feature 协商、split virtqueue、descriptor/avail/used ring 由 `kvirtio` 0.1.0 提供；热路径 queue 操作是公共头文件中的 `static inline`，status/queue init/setup 由 KPM 实现对象提供；
+- `src/virtio/virtio_transport.c` 负责 legacy PCI BAR0 / MMIO 寄存器访问、设备发现和 IRQ 路由，net/block 设备类型不进入 kvirtio；
 - `now_ms` 使用 `kt_time_now_ns() / 1e6`，随机数使用库内 xorshift32，断言失败时打印并关机；
 - 网卡使用 legacy VirtIO，并接入中断：
   - x86_64 q35 使用 `virtio-net-pci-transitional` 的 I/O BAR0，PCI INTx 经 IOAPIC GSI 22 路由到 vector 0x31；
@@ -331,6 +335,7 @@ src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
 src/fs/                     ramfs、VFS、klwext4 kernel port 和 Stage 1 自测
 src/host/                   kb/km/kt/ks host ports 和注册
 src/net/                    klwip host ops、lwIP 初始化、socket 层、VirtIO-Net 和自测
+src/virtio/                 mykernel 的 legacy virtio PCI/MMIO transport
 src/user/                   kproc host port（页表/任务/镜像装载 glue）和用户模式入口
 targets/                    KPM target 构建图
 linker/                     x86_64 与 AArch64 内核链接脚本
@@ -368,9 +373,9 @@ third_party/busybox/        BusyBox 源码与构建配置
 ## 第三方组件
 
 - BusyBox 1.37.0（x86_64 与 AArch64 静态镜像）：GPLv2；见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc`、`kalg`、`klwext4`、`klwip` 生成头：
-  请查看各自上游仓库的许可证和源码；`klwext4`、`klwip` 使用 BSD-3-Clause，本地
-  checkout 分别为 `../klwext4` 和 `../klwip`。
+- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc`、`kalg`、`klwext4`、`klwip`、`kvirtio` 生成头：
+  请查看各自上游仓库的许可证和源码；`klwext4`、`klwip` 使用 BSD-3-Clause，`kvirtio`
+  使用 MIT；本地 checkout 分别为 `../klwext4`、`../klwip` 和 `../kvirtio`。
 
 ## License
 
