@@ -56,11 +56,12 @@ Experiments that were tested and not kept:
 
 ## kvirtio extraction
 
-The virtio status/feature and split-virtqueue core was later extracted into the
-standalone `kvirtio` k* package. mykernel keeps [virtio_transport.c](../src/virtio/virtio_transport.c)
-(legacy PCI/MMIO and IRQ routing) and [virtio_net.c](../src/net/virtio_net.c)
-(netif, buffers, worker wakeup and TX fast path). Hot descriptor/ring operations
-are `static inline` in the kvirtio public header.
+The virtio status/feature, split-virtqueue and legacy bus were later extracted
+into the standalone `kvirtio` k* package. The network driver now lives in the
+standalone `../virtio_net` package and publishes a `kd_netdev`;
+[klwip_port.c](../src/net/klwip_port.c) owns the lwIP netif adapter, worker, lock
+and TX fast path. Hot descriptor/ring operations are `static inline` in the
+kvirtio public header.
 
 A same-host A/B was run with the pre-extraction tree (`4d03700`) and the
 kvirtio tree, both immediately before and after the change:
@@ -74,6 +75,11 @@ These absolute values are lower than the earlier table because the host TCG/CPU
 conditions changed; the pre- and post-extraction runs were back-to-back. The
 differences are within the observed run-to-run spread, and all functional
 network smoke tests passed on both architectures.
+
+After the kd class/bus and driver-package extraction, functional `ping`, HTTP
+`wget`, TCP `nc` and UDP `nc` tests passed on both architectures. Network
+throughput measurements are sensitive to host TCG/CPU conditions; measure pre-
+and post-change runs back-to-back when making performance claims.
 
 ## Remaining bottlenecks
 

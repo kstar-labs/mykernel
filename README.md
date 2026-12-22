@@ -1,6 +1,6 @@
 # mykernel
 
-这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc` / `kalg` / `klwext4` / `klwip` / `kvirtio` / `kd`）逐步实现的测试 kernel。目前可以做到：
+这是一个使用 KPM k* 库（`kb` / `km` / `kt` / `ks` / `kproc` / `kalg` / `klwext4` / `klwip` / `kvirtio` / `kd` / `virtio_net` / `virtio_blk`）逐步实现的测试 kernel。目前可以做到：
 
 - 从 Multiboot1 启动到高半区 x86_64 内核；AArch64 从 QEMU virt 的 raw ARM64 Image 启动到高半区内核；
 - 启动 4 个 CPU 并运行 `kt` 调度器；
@@ -11,8 +11,9 @@
 - 提供只读 ramfs（作为 host 文件对象和业务实现）；
 - 完成 klwext4 + virtio-blk：从 QEMU raw disk 读取 ext4 镜像并挂载到 `/mnt`，无设备/挂载失败时回退到 16 MiB RAM block device；启动时做 virtio-blk raw read/write/flush 自测、ext4 自测和 4 MiB 顺序读写探针；
 - 完成 klwip 网络栈：lwIP 2.2.0、VirtIO-Net（x86_64 PCI / AArch64 MMIO，中断 + 独立网络 worker）、ks TCP/UDP/RAW socket，并可用 BusyBox `ping`、`nc` 和 `wget`（HTTP）；
-- 抽出 kvirtio 通用 virtio 核心（status/feature、split virtqueue、avail/used ring、queue setup/notify）；mykernel 只保留 PCI/MMIO transport 和 net 设备语义；
-- 抽出 kd 驱动运行时：IRQ、event、mutex、worker、DMA 映射、时间和分配通过统一 host contract 提供；virtio-net 和 virtio-blk 已接入；
+- 抽出 kvirtio 通用 virtio 核心（status/feature、split virtqueue、avail/used ring、queue setup/notify）和 legacy virtio bus（x86 PCI / AArch64 MMIO）；mykernel 只保留平台 IRQ/mmio 适配；
+- 抽出 kd 驱动 SDK core：IRQ、event、mutex、worker、DMA 映射/分配、时间、分配、device/driver/bus 和 net/block class 接口；
+- 把 virtio-net、virtio-blk 抽成独立驱动包；驱动只依赖 `kd` + `kvirtio`，mykernel 负责 lwIP/klwext4 class 适配；
 - 由 `kproc_process` + `kt task_ext` 管理用户任务，支持 `fork`/`execve`/`wait`/`exit`；
 - 启动可交互 BusyBox shell；嵌入的 83 个 applet 都暴露在 `/bin/` 下。
 
@@ -46,12 +47,12 @@ boot
 `x86_64-qemu-q35-multiboot1`；AArch64 target 名为 `aarch64-qemu-virt`。
 
 `kb`、`km`、`kt`、`kproc`、`ks`、`kalg`、`klwext4`、`klwip`、`kvirtio` 的单头实现单元由各自 package 的
-`[build].sources` 提供；`kd` 是 header-only 的驱动运行时契约。`kpm sync` 会把实现包 stage 到
+`[build].sources` 提供；`kd` 是 header-only 的驱动 SDK core；`virtio_net`、`virtio_blk` 是独立驱动包。`kpm sync` 会把实现包 stage 到
 `.kpm/vendor/<package>/kpm/`，构建时自动加入依赖该包的 compile group，因此源码树中不再保存
 `*_impl.c`。`ks` 的
 实现源仍依赖 mykernel 提供的 `src/host/ks_shim.h`。
 
-`klwext4`、`klwip`、`kvirtio`、`kd` 目前通过本地路径 `../klwext4`、`../klwip`、`../kvirtio`、`../kd` 引入，vendor 中已经包含生成头；包发布到
+`klwext4`、`klwip`、`kvirtio`、`kd`、`virtio_net`、`virtio_blk` 目前通过本地路径 `../klwext4`、`../klwip`、`../kvirtio`、`../kd`、`../virtio_net`、`../virtio_blk` 引入，vendor 中已经包含生成头；包发布到
 远端后把 `kpm.toml` 中的 source 改为对应 Git commit 即可。
 
 `ks` 的 memory/task/file/system/log 五组 host ops 都由 ks package 的
@@ -182,18 +183,19 @@ aarch64-usertest-ok
 `klwext4` 已作为 KPM 包接入两个 target，源码入口在：
 
 ```text
-src/fs/klwext4_port.c      allocator ops、virtio-blk/RAM block ops、全局 kt_mutex、挂载
+src/fs/klwext4_port.c      allocator ops、kd_blkdev class 适配、RAM block ops、全局 kt_mutex、挂载
 src/fs/klwext4_selftest.c  启动自测和 4 MiB 顺序读写探针
-src/block/virtio_blk.c     legacy virtio-blk 驱动（read/write/flush）
 src/fs/vfs.c               /mnt 挂载表、ramfs/ext4 分发、ext4 OFD 和元数据转换
+../virtio_blk/             legacy virtio-blk 驱动包（kd_blkdev）
 ```
 
 当前启动流程：
 
-- `mykernel_virtio_blk_init()` 探测 legacy virtio-blk；读取 capacity、配置 IRQ、
-  建立 queue 0；
-- 读取 ext4 superblock，确定文件系统大小；如果镜像末尾有预留空间，先在预留区内
-  执行 raw write/flush/read 自测，不碰 ext4 元数据；
+- `mykernel_virtio_init()` 探测 legacy virtio 设备；`virtio_blk` 驱动包 probe 后
+  读取 capacity、建立 queue 0，并通过 `kd_blkdev_register()` 发布块设备；
+- `mykernel_klwext4_init()` 从 `kd` class backend 取得 `vda`，读取 ext4 superblock，
+  确定文件系统大小；如果镜像末尾有预留空间，先在预留区内执行 raw
+  write/flush/read 自测，不碰 ext4 元数据；
 - 注册 `vda`（512 字节扇区），把镜像中已有的 ext4 挂载到 `/mnt/`，不执行
   `ext4_mkfs`；
 - 没有 virtio-blk 设备、或单独挂载失败时，回退到原来的 16 MiB RAM block device
@@ -202,7 +204,7 @@ src/fs/vfs.c               /mnt 挂载表、ramfs/ext4 分发、ext4 OFD 和元�
   以支持 `realloc`；
 - 所有 ext4 调用由一把全局 `kt_mutex_t` 串行化；
 - 启动时运行文件读写、rename、目录扫描和删除自测，然后运行 4 MiB 顺序写/读探针；
-- 块请求使用 `kd_irq`/`kd_event`/`kd_mutex`/`kd_dma_map`；`ext4_cache_flush()` 之后通过 `mykernel_klwext4_flush_device()` 发送
+- 块请求由 `virtio_blk` 驱动包使用 `kd_irq`/`kd_event`/`kd_mutex`/`kd_dma_map` 完成；`ext4_cache_flush()` 之后通过 `mykernel_klwext4_flush_device()` 调用 `kd_blkdev_flush()`
   `VIRTIO_BLK_T_FLUSH`；`vfs_fsync()` 和启动自测都走这条路径；
 - 为容纳 lwext4 的 64-block bcache，`km` slab 的 `max_large` 从 16 提升到 128。
 
@@ -246,47 +248,55 @@ src/fs/vfs.c               /mnt 挂载表、ramfs/ext4 分发、ext4 OFD 和元�
 - virtio-blk 当前一次只提交一个同步请求、单 queue、queue size 256；还不支持
   multiqueue、discard、write-zeroes 或 zone 操作。
 
-## kd 驱动运行时
+## kd 驱动 SDK
 
-`kd` 已作为 KPM header-only 包接入两个 target，host 实现位于
-[src/host/kd_host.c](src/host/kd_host.c)。当前提供：
+`kd` 0.2.0 已作为 KPM header-only 包接入两个 target，host 实现位于：
 
-- `kd_irq_*`：IRQ 由 transport 提供的 `struct kd_irq` 对象表示；
+```text
+src/host/kd_host.c     runtime host ops（alloc/time/DMA/event/mutex/worker/log）
+src/host/kd_class.c    net/block class 设备注册存储
+src/virtio/kv_platform.c mykernel kvirtio platform ops 和 IRQ 工厂
+```
+
+当前提供：
+
+- `kd_irq_*`：IRQ 由平台/总线提供的 `struct kd_irq` 对象表示；
 - `kd_event_*`：二值事件，IRQ 置位、worker/请求等待消费；
-- `kd_mutex_*`：映射到 `kt_mutex`，同时用于 lwIP 全局锁和块设备请求锁；
+- `kd_mutex_*`：映射到 `kt_mutex`，用于 lwIP 全局锁和块设备请求锁；
 - `kd_worker_*`：由宿主创建 pinned 内核线程；
-- `kd_dma_map/unmap`：不再让驱动直接调用 `km_host_virt_to_phys`；
-- `kd_now_ns`、`kd_alloc/free`。
+- `kd_dma_map/unmap`、`kd_dma_alloc/free`：驱动不再直接调用 `km_host_virt_to_phys`；
+- `kd_now_ns`、`kd_alloc/free`、`kd_log`；
+- `kd_bus`/`kd_device`/`kd_driver`：通用匹配、probe/remove；
+- `kd_netdev`、`kd_blkdev`：薄 class vtable，不包含 lwIP/lwext4。
 
-当前 virtio-blk 使用 `kd_irq`/`kd_event`/`kd_mutex`/`kd_dma_map`，virtio-net
-及 `klwip` worker 使用 `kd_irq`/`kd_event`/`kd_mutex`/`kd_worker`/`kd_now_ns`。
-第一版只覆盖 runtime contract；device/driver/bus 匹配、PM、热插拔、DTS/ACPI 和
-sysfs 尚未接入。
+当前 `virtio_net`/`virtio_blk` 驱动包分别使用这两个 class；mykernel 的
+`klwip_port.c` 和 `klwext4_port.c` 是 class backend。仍不做 PM、热插拔、DTS/ACPI、
+sysfs、多设备 class 后端或复杂 IRQ 域。
 
 ## klwip 网络栈与 VirtIO-Net
 
 `klwip` 已作为 KPM 包接入两个 target，网络源码入口在：
 
 ```text
-src/net/klwip_port.c       host ops（now_ms/assert）、lwIP 初始化、kd mutex、kd worker/event
+src/net/klwip_port.c       lwIP 初始化、kd_netdev class 适配、kd mutex/worker/event
 src/net/klwip_selftest.c   UDP loopback 自测
 src/net/klwip_socket.c     ks host-net ops（TCP/UDP/RAW ICMP socket）
-src/net/virtio_net.c       VirtIO-Net 设备语义：netif、RX/TX buffer、kd IRQ/event/DMA
-src/virtio/virtio_transport.c  legacy virtio-pci / virtio-mmio transport、kd IRQ 对象和 IRQ 路由
+src/virtio/kv_platform.c   mykernel kvirtio platform ops 和 IRQ 工厂
+../virtio_net/             legacy virtio-net 驱动包（kd_netdev）
 ```
 
 当前行为：
 
 - 依赖 `klwip` 0.1.0；lwIP 2.2.0 的 NO_SYS IPv4 raw API 在启动时初始化，loopback 始终存在；
-- virtio 设备状态/feature 协商、split virtqueue、descriptor/avail/used ring 由 `kvirtio` 0.1.0 提供；热路径 queue 操作是公共头文件中的 `static inline`，status/queue init/setup 由 KPM 实现对象提供；
-- `src/virtio/virtio_transport.c` 负责 legacy PCI BAR0 / MMIO 寄存器访问、设备发现和 IRQ 路由，net/block 设备类型不进入 kvirtio；
+- virtio 设备状态/feature 协商、split virtqueue、descriptor/avail/used ring 与 legacy virtio bus 由 `kvirtio` 0.2.0 提供；mykernel 只提供 `kvirtio_host_ops` 的 IRQ 工厂和 AArch64 MMIO slot 枚举；
+- `virtio-net`/`virtio-blk` 驱动包通过 `kd_driver` 注册到 kvirtio bus，通过 `kd_netdev`/`kd_blkdev` 发布设备；
 - `now_ms` 通过 `kd_now_ns()`，随机数使用库内 xorshift32，断言失败时打印并关机；
 - 网卡使用 legacy VirtIO，并接入中断：
   - x86_64 q35 使用 `virtio-net-pci-transitional` 的 I/O BAR0，PCI INTx 经 IOAPIC GSI 22 路由到 vector 0x31；
   - AArch64 virt 使用 `virtio-net-device` 的 virtio-mmio，GIC SPI 为 `16 + slot`；
-  - 两个架构都通过 `kd_irq_request()` 注册 IRQ handler，读取并清除设备中断状态，再 signal `kd_event`；
-  - [klwip_port.c](src/net/klwip_port.c) 通过 `kd_worker_create()` 创建 pinned 在 CPU1 的 `klwip` 内核线程；worker 等待同一个 `kd_event`，也会以 10 ms 超时运行 lwIP 定时器；
-  - RX/TX 队列各 256 项，队列和 DMA 缓冲区在启动时一次性初始化；
+  - `virtio_net` 驱动包通过 `kd_irq_request()` 注册 IRQ handler，读取并清除设备中断状态，再 signal 驱动持有的 `kd_event`；
+  - [klwip_port.c](src/net/klwip_port.c) 从 `kd` class backend 取得 `kd_netdev`，包装为 lwIP netif，并通过 `kd_worker_create()` 创建 pinned 在 CPU1 的 `klwip` 内核线程；worker 等待 netdev 的 IRQ event，也会以 10 ms 超时运行 lwIP 定时器；
+  - 驱动包的 RX/TX 队列各 256 项，队列和 DMA 缓冲区通过 `kd_dma_alloc()` 初始化；
   - 固定网络配置为 `10.0.2.15/24`，默认网关 `10.0.2.2`；
   - `kpm run` 自动加入 `-netdev user,id=net0` 和对应 VirtIO-Net 设备；
 - 打开 `KS_ENABLE_NET=1`，启动时通过 `ks_set_net_ops()` 注册 host-net 后端；
@@ -372,10 +382,9 @@ src/arch/aarch64/           AArch64 向量、GICv3、初始用户态入口等
 src/core/                   内存、串口、backtrace 和 kalg allocator 适配
 src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
 src/fs/                     ramfs、VFS、klwext4 kernel port 和启动自测
-src/block/                  legacy virtio-blk 驱动（read/write/flush）
-src/host/                   kb/km/kt/ks/kd host ports 和注册
-src/net/                    klwip host ops、lwIP 初始化、socket 层、VirtIO-Net 和自测
-src/virtio/                 mykernel 的 legacy virtio PCI/MMIO transport
+src/host/                   kb/km/kt/ks/kd host ports、kd class backend 和注册
+src/net/                    klwip host ops、lwIP 初始化、socket 层和自测
+src/virtio/                 mykernel kvirtio platform ops 和 IRQ 工厂
 src/user/                   kproc host port（页表/任务/镜像装载 glue）和用户模式入口
 targets/                    KPM target 构建图
 linker/                     x86_64 与 AArch64 内核链接脚本
@@ -418,9 +427,10 @@ third_party/busybox/        BusyBox 源码与构建配置
 ## 第三方组件
 
 - BusyBox 1.37.0（x86_64 与 AArch64 静态镜像）：GPLv2；见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc`、`kalg`、`klwext4`、`klwip`、`kvirtio`、`kd` 生成头：
-  请查看各自上游仓库的许可证和源码；`klwext4`、`klwip` 使用 BSD-3-Clause，`kvirtio`、`kd`
-  使用 MIT；本地 checkout 分别为 `../klwext4`、`../klwip`、`../kvirtio` 和 `../kd`。
+- `.kpm/vendor/` 中的 `kb`、`ktypes`、`km`、`kt`、`ks`、`kproc`、`kalg`、`klwext4`、`klwip`、`kvirtio`、`kd`、`virtio_net`、`virtio_blk` 生成头：
+  请查看各自上游仓库的许可证和源码；`klwext4`、`klwip` 使用 BSD-3-Clause，`kvirtio`、`kd`、
+  `virtio_net`、`virtio_blk` 使用 MIT；本地 checkout 分别为 `../klwext4`、`../klwip`、`../kvirtio`、`../kd`、
+  `../virtio_net` 和 `../virtio_blk`。
 
 ## License
 
@@ -440,3 +450,5 @@ third_party/busybox/        BusyBox 源码与构建配置
 - [klwip](https://github.com/kstar-labs/klwip)
 - [kvirtio](https://github.com/kstar-labs/kvirtio)
 - [kd](https://github.com/kstar-labs/kd)
+- [virtio_net](https://github.com/kstar-labs/virtio_net)
+- [virtio_blk](https://github.com/kstar-labs/virtio_blk)

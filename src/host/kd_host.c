@@ -7,6 +7,8 @@
  */
 #include "kd_host.h"
 
+#include "kd_class.h"
+
 #include "kb.h"
 #include "km.h"
 #include "kt.h"
@@ -35,6 +37,13 @@ static uint64_t mykernel_kd_now_ns(void *ctx)
     return kt_time_now_ns();
 }
 
+static void mykernel_kd_log(void *ctx, const char *text)
+{
+    (void)ctx;
+    if (text != NULL)
+        kb_debug_puts(text);
+}
+
 static bool mykernel_kd_dma_map(void *ctx, void *va, size_t len,
                                 enum kd_dma_dir dir, uint64_t *dma)
 {
@@ -54,6 +63,37 @@ static void mykernel_kd_dma_unmap(void *ctx, uint64_t dma, size_t len,
     (void)dma;
     (void)len;
     (void)dir;
+}
+
+static bool mykernel_kd_dma_alloc(void *ctx, size_t size, size_t align,
+                                  void **cpu, uint64_t *dma)
+{
+    size_t pages;
+    uint64_t pa;
+
+    (void)ctx;
+    if (size == 0U || align > KM_PAGE_SIZE || cpu == NULL || dma == NULL)
+        return false;
+    pages = (size + (size_t)KM_PAGE_SIZE - 1U) / (size_t)KM_PAGE_SIZE;
+    pa = mykernel_alloc_pages(pages);
+    if (pa == 0U)
+        return false;
+    *cpu = km_host_phys_to_virt(pa);
+    *dma = pa;
+    return true;
+}
+
+static void mykernel_kd_dma_free(void *ctx, void *cpu, uint64_t dma,
+                                 size_t size)
+{
+    size_t pages;
+
+    (void)ctx;
+    (void)cpu;
+    if (size == 0U)
+        return;
+    pages = (size + (size_t)KM_PAGE_SIZE - 1U) / (size_t)KM_PAGE_SIZE;
+    (void)mykernel_free_pages(dma, pages);
 }
 
 static void mykernel_kd_event_set(void *arg)
@@ -182,8 +222,11 @@ static const struct kd_host_ops g_kd_host_ops = {
     .alloc = mykernel_kd_alloc,
     .free = mykernel_kd_free,
     .now_ns = mykernel_kd_now_ns,
+    .log = mykernel_kd_log,
     .dma_map = mykernel_kd_dma_map,
     .dma_unmap = mykernel_kd_dma_unmap,
+    .dma_alloc = mykernel_kd_dma_alloc,
+    .dma_free = mykernel_kd_dma_free,
     .event_create = mykernel_kd_event_create,
     .event_destroy = mykernel_kd_event_destroy,
     .event_wait = mykernel_kd_event_wait,
@@ -194,6 +237,10 @@ static const struct kd_host_ops g_kd_host_ops = {
     .mutex_unlock = mykernel_kd_mutex_unlock,
     .worker_create = mykernel_kd_worker_create,
     .worker_destroy = NULL,
+    .netdev_register = mykernel_kd_netdev_register,
+    .netdev_unregister = mykernel_kd_netdev_unregister,
+    .blkdev_register = mykernel_kd_blkdev_register,
+    .blkdev_unregister = mykernel_kd_blkdev_unregister,
 };
 
 static struct kd_host g_kd_host = {

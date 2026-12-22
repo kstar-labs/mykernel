@@ -13,6 +13,7 @@
 
 #include "klwext4_port.h"
 #include "net/klwip_port.h"
+#include "virtio/kv_platform.h"
 
 #include "cpu.h"
 #include "idt.h"
@@ -82,6 +83,10 @@ static void controller_entry(void *arg)
         kb_system_poweroff();
     }
     kb_debug_puts("kt: kt demo complete\n");
+    if (!mykernel_virtio_init()) {
+        kb_debug_puts("virtio: bus init failed\n");
+        kb_system_poweroff();
+    }
     kb_debug_puts("klwext4: stage 1 start\n");
     if (!mykernel_klwext4_init()) {
         kb_debug_puts("klwext4: stage 1 init failed\n");

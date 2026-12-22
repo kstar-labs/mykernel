@@ -20,6 +20,10 @@ void mykernel_klwip_unlock(void);
 /* Poll the NIC RX queue and then lwIP timers/loopback. Lock must be held. */
 void mykernel_klwip_poll(void);
 
+/* Coalesce driver TX notifications across a batch of lwIP operations. */
+void mykernel_klwip_tx_batch_begin(void);
+void mykernel_klwip_tx_batch_end(void);
+
 /* Create the dedicated network poll/receive worker. */
 bool mykernel_klwip_start(void);
 

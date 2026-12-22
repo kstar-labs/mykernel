@@ -10,7 +10,6 @@
 
 #include "klwip_port.h"
 #include "klwip.h"
-#include "virtio_net.h"
 
 #include "ks.h"
 #include "kproc.h"
@@ -197,10 +196,10 @@ static void socket_release_locked(struct mykernel_socket *socket)
                 tcp_err(pcb, NULL);
                 tcp_sent(pcb, NULL);
             }
-            mykernel_virtio_net_batch_begin();
+            mykernel_klwip_tx_batch_begin();
             if (tcp_close(pcb) != ERR_OK)
                 tcp_abort(pcb);
-            mykernel_virtio_net_batch_end();
+            mykernel_klwip_tx_batch_end();
         }
     } else if (socket->kind == MYKERNEL_SK_UDP) {
         if (socket->udp != NULL) {
@@ -629,10 +628,10 @@ static int socket_tcp_connect(struct mykernel_socket *socket, uint32_t ip,
     if (socket->connecting) {
         mykernel_klwip_unlock();
     } else {
-        mykernel_virtio_net_batch_begin();
+        mykernel_klwip_tx_batch_begin();
         err = tcp_connect(socket->tcp, &remote, port,
                           socket_tcp_connected);
-        mykernel_virtio_net_batch_end();
+        mykernel_klwip_tx_batch_end();
         if (err == ERR_OK) {
             socket->remote = remote;
             socket->remote_port = port;
@@ -723,9 +722,9 @@ static int socket_tcp_write(struct mykernel_socket *socket, const void *buf,
         err = tcp_write(pcb, (const u8_t *)buf + done, (u16_t)chunk,
                         TCP_WRITE_FLAG_COPY);
         if (err == ERR_OK) {
-            mykernel_virtio_net_batch_begin();
+            mykernel_klwip_tx_batch_begin();
             (void)tcp_output(pcb);
-            mykernel_virtio_net_batch_end();
+            mykernel_klwip_tx_batch_end();
             done += chunk;
             mykernel_klwip_unlock();
             continue;
@@ -791,9 +790,9 @@ static int socket_udp_send(struct mykernel_socket *socket, const void *buf,
     }
     if (len != 0U)
         klwip_memcpy(p->payload, buf, (size_t)len);
-    mykernel_virtio_net_batch_begin();
+    mykernel_klwip_tx_batch_begin();
     rc = socket_err(udp_sendto(socket->udp, p, &remote, port));
-    mykernel_virtio_net_batch_end();
+    mykernel_klwip_tx_batch_end();
     pbuf_free(p);
     mykernel_klwip_unlock();
     return rc == 0 ? (int)len : rc;
@@ -836,9 +835,9 @@ static int socket_raw_send(struct mykernel_socket *socket, const void *buf,
     }
     if (len != 0U)
         klwip_memcpy(p->payload, buf, (size_t)len);
-    mykernel_virtio_net_batch_begin();
+    mykernel_klwip_tx_batch_begin();
     rc = socket_err(raw_sendto(socket->raw, p, &remote));
-    mykernel_virtio_net_batch_end();
+    mykernel_klwip_tx_batch_end();
     pbuf_free(p);
     mykernel_klwip_unlock();
     return rc == 0 ? (int)len : rc;
@@ -1293,13 +1292,13 @@ static int socket_op_shutdown(int fd, int how)
     if (!socket->connected || socket->tcp == NULL)
         return -ENOTCONN;
     mykernel_klwip_lock();
-    mykernel_virtio_net_batch_begin();
+    mykernel_klwip_tx_batch_begin();
     err = tcp_shutdown(socket->tcp,
                        how == MYKERNEL_SOCKET_SHUT_RD ||
                            how == MYKERNEL_SOCKET_SHUT_RDWR,
                        how == MYKERNEL_SOCKET_SHUT_WR ||
                            how == MYKERNEL_SOCKET_SHUT_RDWR);
-    mykernel_virtio_net_batch_end();
+    mykernel_klwip_tx_batch_end();
     if (how == MYKERNEL_SOCKET_SHUT_RD ||
         how == MYKERNEL_SOCKET_SHUT_RDWR)
         socket->eof = true;

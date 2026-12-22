@@ -46,22 +46,28 @@ spinlock sections), and keep spinlocks IRQ-safe.
   operations wait for the network worker and check pending signals/itimers.
 - QEMU user networking is wired through legacy VirtIO-Net: x86_64 I/O BAR0 with
   PCI INTx routed through IOAPIC GSI 22 to vector 0x31, AArch64 virtio-mmio with
-  GIC SPI `16 + slot`. The IRQ handler clears the device status and signals a
-  `kd_event`. The `klwip` worker created with `kd_worker_create()` is pinned to
-  CPU1, waits on that event and also polls every 10 ms for lwIP timers.
-- `kd` is the driver runtime contract. `src/host/kd_host.c` implements its ops
-  with km, kt and the direct map; drivers use `kd_irq_*`, `kd_event_*`,
-  `kd_mutex_*`, `kd_worker_*`, `kd_dma_map` and `kd_now_ns`. Do not make drivers
-  call `kt_wait_queue`, `kt_mutex`, `kt_task_create_kthread` or
-  `km_host_virt_to_phys` directly.
+  GIC SPI `16 + slot`. The `virtio_net` driver package registers the IRQ through
+  `kd_device.irq`, clears the device status and signals a driver-owned
+  `kd_event`. `klwip_port.c` attaches the published `kd_netdev` as an lwIP netif
+  and creates the CPU1-pinned `klwip` worker with `kd_worker_create()`; the
+  worker waits on the netdev IRQ event and also polls every 10 ms for lwIP
+  timers.
+- `kd` 0.2.0 is the driver SDK core. `src/host/kd_host.c` implements runtime ops
+  with km, kt and the direct map; `src/host/kd_class.c` stores the registered
+  net/block class devices. Drivers use `kd_bus`/`kd_device`/`kd_driver`,
+  `kd_netdev`/`kd_blkdev`, `kd_irq_*`, `kd_event_*`, `kd_mutex_*`,
+  `kd_worker_*`, `kd_dma_map`, `kd_dma_alloc` and `kd_now_ns`. Do not make
+  driver packages call `kt_wait_queue`, `kt_mutex`, `kt_task_create_kthread`,
+  `km_host_virt_to_phys`, or include `kb`/`ks`/`klwip`/`klwext4`.
 - `kd_event` is a binary event: signal sets it, a successful wait consumes it.
-  IRQ handlers only signal; workers/requesters consume. IRQ objects are supplied
-  by `virtio_transport.c` as `struct kd_irq`, so drivers do not encode vectors.
-- Virtio device state/feature negotiation and split virtqueues live in the
-  `kvirtio` package. `src/virtio/virtio_transport.c` owns legacy PCI/MMIO
-  discovery, register access and IOAPIC/GIC routing. `src/net/virtio_net.c` and
-  future `virtio_blk.c` own only their device-specific protocols. Do not move
-  net/block semantics, IRQ workers or platform transport into `kvirtio`.
+  IRQ handlers only signal; workers/requesters consume. A driver gets its
+  `kd_irq` from `kd_device.irq` and never encodes vectors/SPIs.
+- Virtio device state/feature negotiation, split virtqueues and the legacy
+  virtio bus live in `kvirtio` 0.2.0. `src/virtio/kv_platform.c` only supplies
+  the platform IRQ factory and AArch64 MMIO slot mapping. `../virtio_net` and
+  `../virtio_blk` are standalone driver packages; they publish class devices and
+  do not include lwIP or klwext4. Do not move net/block protocol semantics or
+  lwIP/lwext4 policy into `kvirtio`.
 - `recvmsg` control data is treated by ks as SCM_RIGHTS. `recv_fds` returns zero
   fds and forwards the receive; this makes BusyBox `nc -u -l`'s `IP_PKTINFO` +
   `MSG_PEEK` path work without real fd passing. Actual SCM_RIGHTS and socketpair
@@ -69,13 +75,15 @@ spinlock sections), and keep spinlocks IRQ-safe.
 - mykernel tunes lwIP through `KLWIP_CONFIG_HEADER=net/klwip_tuning.h`. The
   tuning enables TCP window scaling (`TCP_RCV_SCALE 2`, `TCP_WND 128 * TCP_MSS`)
   because the default 16-bit window is the throughput limit on this path.
-- `virtio_net.c` batches RX refill and TX notify operations, uses one TX
-  descriptor per frame, and copies pbufs directly into the TX buffer through a
-  custom `netif->linkoutput`. The IRQ handler only clears the device status and
-  wakes the `klwip` worker; ACKs generated in the worker are not TX-batched.
-  Hot queue operations (`kvirtio_queue_push`, used pop, descriptor alloc/free and
-  IRQ ack) are `static inline` in the kvirtio public header; keep that placement
-  unless a new measurement proves otherwise.
+- The `virtio_net` driver package batches RX refill and TX notify operations,
+  uses one TX descriptor per frame, and consumes TX segment lists. The host
+  `klwip_port.c` implements `netif->linkoutput` by turning a pbuf chain into
+  `kd_net_segment`s, so the driver copies pbuf data directly into its TX buffer.
+  The IRQ handler only clears the device status and signals the driver event;
+  ACKs generated in the worker are not TX-batched. Hot queue operations
+  (`kvirtio_queue_push`, used pop, descriptor alloc/free and IRQ ack) are
+  `static inline` in the kvirtio public header; keep that placement unless a new
+  measurement proves otherwise.
 - `ks` still returns `ENOSYS` for getitimer/setitimer. Both architecture syscall
   dispatchers intercept those numbers and call `user_process_itimer_syscall()`.
   ITIMER_REAL state lives in `user_process`; blocking socket loops and
@@ -84,11 +92,12 @@ spinlock sections), and keep spinlocks IRQ-safe.
 
 ## virtio-blk and the ext4 disk
 
-- `src/block/virtio_blk.c` owns the block request protocol (header/data/status
-  chains, `IN`/`OUT`/`FLUSH`), serializes one synchronous request with a
-  `kd_mutex`, and waits on a `kd_event` woken by the block IRQ. The block IRQ is
-  vector `0x32` on x86_64 and the virtio-mmio SPI on AArch64; both are hidden
-  behind the transport's `struct kd_irq`.
+- The standalone `../virtio_blk` driver package owns the block request protocol
+  (header/data/status chains, `IN`/`OUT`/`FLUSH`), serializes one synchronous
+  request with a `kd_mutex`, and waits on a `kd_event` woken by the block IRQ.
+  It publishes a `kd_blkdev`; `klwext4_port.c` is the host block adapter. The
+  block IRQ is vector `0x32` on x86_64 and the virtio-mmio SPI on AArch64; both
+  are hidden behind `kd_device.irq`.
 - `tools/run-qemu.sh` copies the pristine seed `assets/virtio-blk.img` to
   `build/virtio-blk.img` if the working image is missing, then QEMU attaches
   that working copy through `virtio-blk-pci-transitional` (x86_64) or
@@ -97,18 +106,19 @@ spinlock sections), and keep spinlocks IRQ-safe.
   seed with `tools/make-virtio-blk-image.sh`.
 - The image is 16 MiB ext4 plus a 4 MiB zero tail. `klwext4_port.c` reads the
   ext4 superblock size and runs the raw write/flush/read selftest only in the
-  tail, then mounts `vda` read-write at `/mnt/`. If the device is absent or the
-  mount fails, the boot falls back to the RAM `ram0` + `ext4_mkfs` path.
+  tail through `kd_blkdev_*`, then mounts `vda` read-write at `/mnt/`. If the
+  device is absent or the mount fails, the boot falls back to the RAM `ram0` +
+  `ext4_mkfs` path.
 - `ext4_cache_flush()` is followed by `mykernel_klwext4_flush_device()` in
   `vfs_fsync()` and the boot selftest. The controller also calls
   `mykernel_klwext4_sync()` after the user shell exits so ext4 data and the device
   cache are flushed before poweroff. Do not add cache flushes that bypass the
   virtio-blk request path.
 - Legacy virtio-pci exposes the queue size as a device-defined read-only
-  register; QEMU reports 256 for both net and block. The transport rejects a
-  requested size that does not match the register. Keep both drivers on
-  256-entry queues unless the transport and queue allocation are taught to
-  discover and adapt to the device size.
+  register; QEMU reports 256 for both net and block. The kvirtio legacy bus
+  rejects a requested size that does not match the register. Keep both drivers
+  on 256-entry queues unless the queue allocation is taught to adapt to the
+  device size.
 - Current block limits: one outstanding request, no multiqueue, no discard or
   write-zeroes, and the raw selftest requires a tail beyond the ext4 filesystem.
 

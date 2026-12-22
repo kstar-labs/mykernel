@@ -1,8 +1,10 @@
 # virtio-blk and the ext4 disk image
 
-`src/block/virtio_blk.c` is the mykernel virtio-blk driver. It uses the common
-legacy transport in `src/virtio/virtio_transport.c` and the status/feature/queue
-core from `kvirtio`.
+The mykernel virtio-blk driver now lives in the standalone `../virtio_blk` KPM
+package. It depends only on `kd` 0.2 and `kvirtio` 0.2, registers as a
+`kd_driver` on the kvirtio legacy bus, and publishes a `kd_blkdev`. The host
+block adapter in `src/fs/klwext4_port.c` owns the raw selftest, filesystem
+attachment and VFS integration.
 
 ## Disk image layout
 
@@ -12,7 +14,7 @@ core from `kvirtio`.
   `dir/nested.txt`;
 - `[16 MiB, 20 MiB)` is a zero tail outside the ext4 filesystem.
 
-The tail is used by the driver-level raw read/write/flush selftest. The kernel
+The tail is used by the host-level raw read/write/flush selftest. The kernel
 reads the ext4 superblock to determine the filesystem size and only tests a
 sector after the filesystem, so the test does not touch ext4 metadata.
 
@@ -45,29 +47,31 @@ is never modified. Delete `build/virtio-blk.img`, or run with
 - one synchronous request at a time, serialized by a `kd_mutex`;
 - a request is a descriptor chain of header, data pages and status;
 - data buffers are split at page boundaries and mapped with `kd_dma_map`;
-- IRQ routing is hidden behind the transport's `kd_irq` object; the handler
-  acknowledges the device and signals a `kd_event`;
+- IRQ routing is hidden behind `kd_device.irq`; the handler acknowledges the
+  device and signals a driver-owned `kd_event`;
 - the waiting request consumes the event, checks the used ring and inspects the
   status byte;
 - supported requests: `VIRTIO_BLK_T_IN`, `VIRTIO_BLK_T_OUT`,
   `VIRTIO_BLK_T_FLUSH`.
 
 Legacy virtio-pci exposes the queue size as a device-defined read-only register.
-QEMU reports 256 entries for both virtio-net and virtio-blk, so both mykernel
-drivers use a 256-entry queue. The transport rejects a requested size that does
-not match the register instead of letting the used ring layout mismatch.
+QEMU reports 256 entries for both virtio-net and virtio-blk, so both driver
+packages use a 256-entry queue. The kvirtio legacy bus rejects a requested size
+that does not match the register instead of letting the used ring layout
+mismatch.
 
 ## Ext4 integration
 
-`mykernel_klwext4_init()` first tries `mykernel_virtio_blk_init()`:
+`mykernel_virtio_init()` runs before the filesystem/network init and probes the
+virtio bus. `mykernel_klwext4_init()` then looks for a registered `kd_blkdev`:
 
 - if a device is present, it reads the capacity and superblock, runs the raw
-  selftest in the tail, registers `vda`, and mounts the existing ext4 filesystem
-  at `/mnt/` without calling `ext4_mkfs`;
+  selftest in the tail through `kd_blkdev_*`, registers `vda`, and mounts the
+  existing ext4 filesystem at `/mnt/` without calling `ext4_mkfs`;
 - if no device is present or the mount fails, it falls back to the original
   16 MiB RAM block device (`ram0`) and creates a filesystem there.
 
-`mykernel_klwext4_flush_device()` issues `virtio_blk_flush` after
+`mykernel_klwext4_flush_device()` issues `kd_blkdev_flush()` after
 `ext4_cache_flush`. It is called by the boot selftest and by `vfs_fsync`.
 
 ## Verification
@@ -99,6 +103,7 @@ so files created in the shell survive the next boot.
 
 ## Current limits
 
+- one device instance per driver package in this version;
 - one outstanding request per device (no request queueing);
 - no multiqueue, discard, write-zeroes or zone operations;
 - persistence is provided by `build/virtio-blk.img`; the seed in `assets/` stays

@@ -5,13 +5,14 @@
 #include "klwext4_port.h"
 
 #include "kb.h"
+#include "kd.h"
+#include "kd_class.h"
 #include "km.h"
 #include "kt.h"
 #include "memory.h"
 
 #include "klwext4.h"
 
-#include "block/virtio_blk.h"
 #include "vfs.h"
 
 #define KLWEXT4_RAM_DISK_MIB   16U
@@ -23,6 +24,8 @@
 #define KLWEXT4_EXT4_MAGIC_OFF 0x38U
 #define KLWEXT4_EXT4_BLOCKS_LO 0x04U
 #define KLWEXT4_EXT4_LOG_BLOCK 0x18U
+#define KLWEXT4_TEST_SECTORS   8U
+#define KLWEXT4_TEST_PREFIX    512U
 
 #define KLWEXT4_ALLOC_MAGIC    0x4B4C574558543421ULL
 
@@ -40,6 +43,7 @@ struct mykernel_klwext4_state {
     bool mounted;
     bool use_virtio;
 
+    struct kd_blkdev *virtio_disk;
     uint64_t disk_pa;
     size_t disk_pages;
     uint64_t disk_size;
@@ -50,6 +54,13 @@ struct mykernel_klwext4_state {
 };
 
 static struct mykernel_klwext4_state g_klwext4;
+
+static uint8_t g_test_write[KLWEXT4_TEST_SECTORS * KLWEXT4_SECTOR_SIZE +
+                            KLWEXT4_TEST_PREFIX]
+    __attribute__((aligned(4096)));
+static uint8_t g_test_read[KLWEXT4_TEST_SECTORS * KLWEXT4_SECTOR_SIZE +
+                           KLWEXT4_TEST_PREFIX]
+    __attribute__((aligned(4096)));
 
 static void memset_bytes(void *dst, uint8_t value, size_t n)
 {
@@ -209,15 +220,21 @@ static int ram_write(void *ctx, uint64_t block, const void *buf, uint32_t count)
 static int virtio_disk_read(void *ctx, uint64_t block, void *buf,
                             uint32_t count)
 {
-    (void)ctx;
-    return mykernel_virtio_blk_read(block, buf, count);
+    struct mykernel_klwext4_state *state = ctx;
+
+    if (state == NULL || state->virtio_disk == NULL)
+        return EIO;
+    return kd_blkdev_read(state->virtio_disk, block, buf, count);
 }
 
 static int virtio_disk_write(void *ctx, uint64_t block, const void *buf,
                              uint32_t count)
 {
-    (void)ctx;
-    return mykernel_virtio_blk_write(block, buf, count);
+    struct mykernel_klwext4_state *state = ctx;
+
+    if (state == NULL || state->virtio_disk == NULL)
+        return EIO;
+    return kd_blkdev_write(state->virtio_disk, block, buf, count);
 }
 
 static uint32_t read_le32(const uint8_t *p)
@@ -229,12 +246,14 @@ static uint32_t read_le32(const uint8_t *p)
 static bool virtio_ext4_sectors(uint64_t *fs_sectors)
 {
     uint8_t sb[KLWEXT4_SECTOR_SIZE];
-    uint64_t sector_count = mykernel_virtio_blk_sector_count();
+    uint64_t sector_count = kd_blkdev_sector_count(g_klwext4.virtio_disk);
     uint64_t fs_bytes;
     uint32_t blocks;
     uint32_t log_block_size;
 
-    if (mykernel_virtio_blk_read(KLWEXT4_SUPER_SECTOR, sb, 1U) != 0)
+    if (g_klwext4.virtio_disk == NULL ||
+        kd_blkdev_read(g_klwext4.virtio_disk, KLWEXT4_SUPER_SECTOR, sb, 1U) !=
+            0)
         return false;
     if ((uint16_t)sb[KLWEXT4_EXT4_MAGIC_OFF] != 0x53U ||
         (uint16_t)sb[KLWEXT4_EXT4_MAGIC_OFF + 1U] != 0xEFU)
@@ -264,9 +283,9 @@ int mykernel_klwext4_flush_device(void)
 {
     int rc;
 
-    if (!g_klwext4.use_virtio)
+    if (!g_klwext4.use_virtio || g_klwext4.virtio_disk == NULL)
         return 0;
-    rc = mykernel_virtio_blk_flush();
+    rc = kd_blkdev_flush(g_klwext4.virtio_disk);
     return rc == 0 ? 0 : EIO;
 }
 
@@ -291,6 +310,35 @@ static void init_failure(const char *what, int rc)
     kb_debug_puts(" rc=0x");
     kb_debug_hex64((uint64_t)(uint32_t)rc);
     kb_debug_puts("\n");
+}
+
+static bool virtio_raw_selftest(struct kd_blkdev *disk, uint64_t sector)
+{
+    uint8_t *write_buf = g_test_write + KLWEXT4_TEST_PREFIX;
+    uint8_t *read_buf = g_test_read + KLWEXT4_TEST_PREFIX;
+    uint32_t bytes = KLWEXT4_TEST_SECTORS * KLWEXT4_SECTOR_SIZE;
+
+    if (disk == NULL)
+        return false;
+    for (uint32_t i = 0U; i < bytes; i++)
+        write_buf[i] = (uint8_t)(i * 37U + 0x5AU);
+
+    kb_debug_puts("virtio-blk: raw selftest start\n");
+    if (kd_blkdev_write(disk, sector, write_buf, KLWEXT4_TEST_SECTORS) != 0 ||
+        kd_blkdev_flush(disk) != 0 ||
+        kd_blkdev_read(disk, sector, read_buf,
+                       KLWEXT4_TEST_SECTORS) != 0) {
+        kb_debug_puts("virtio-blk: raw selftest I/O failed\n");
+        return false;
+    }
+    for (uint32_t i = 0U; i < bytes; i++) {
+        if (read_buf[i] != (uint8_t)(i * 37U + 0x5AU)) {
+            kb_debug_puts("virtio-blk: raw selftest data mismatch\n");
+            return false;
+        }
+    }
+    kb_debug_puts("virtio-blk: raw selftest PASS\n");
+    return true;
 }
 
 static void init_cleanup_locked(void)
@@ -340,18 +388,24 @@ bool mykernel_klwext4_init(void)
         return false;
     }
 
-    if (mykernel_virtio_blk_init()) {
-        uint64_t vda_sectors = mykernel_virtio_blk_sector_count();
+    g_klwext4.virtio_disk = mykernel_kd_blkdev_get();
+    if (g_klwext4.virtio_disk != NULL) {
+        uint64_t vda_sectors = kd_blkdev_sector_count(g_klwext4.virtio_disk);
         uint64_t fs_sectors = 0U;
         bool have_fs = virtio_ext4_sectors(&fs_sectors);
 
-        if (have_fs && fs_sectors < vda_sectors) {
-            if (!mykernel_virtio_blk_selftest(fs_sectors))
+        if (vda_sectors == 0U) {
+            kb_debug_puts("klwext4: virtio-blk has zero capacity\n");
+            g_klwext4.virtio_disk = NULL;
+        } else if (have_fs && fs_sectors < vda_sectors) {
+            if (!virtio_raw_selftest(g_klwext4.virtio_disk, fs_sectors))
                 kb_debug_puts("klwext4: virtio-blk raw selftest failed\n");
         } else {
             kb_debug_puts("klwext4: no reserved raw test sector\n");
         }
 
+        if (g_klwext4.virtio_disk == NULL)
+            goto ram_fallback;
         g_klwext4.use_virtio = true;
         g_klwext4.disk_size = vda_sectors * KLWEXT4_SECTOR_SIZE;
         g_klwext4.block_ops.ctx = &g_klwext4;
@@ -390,6 +444,7 @@ bool mykernel_klwext4_init(void)
         kb_debug_puts("klwext4: virtio-blk mount failed, using ram0\n");
     }
 
+ram_fallback:
     pages = (size_t)(disk_size / KM_PAGE_SIZE);
     g_klwext4.disk_pa = mykernel_alloc_pages(pages);
     if (g_klwext4.disk_pa == 0U) {
