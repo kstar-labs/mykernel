@@ -3,49 +3,30 @@
  *
  * lwIP is initialized with its built-in loopback interface, the ks host-net
  * backend is registered, and a legacy VirtIO-Net device is probed when the
- * target provides one.  Device interrupts wake a dedicated kernel worker that
- * serializes RX, TX completion and lwIP timer processing.
+ * target provides one. The network worker, its wake event and the lwIP lock use
+ * the kd driver runtime; device interrupts signal the event.
  */
 #include "klwip_port.h"
 
 #include "kb.h"
-#include "kt.h"
+#include "kd_host.h"
 
 #include "klwip.h"
 #include "klwip_socket.h"
 #include "virtio_net.h"
 
 static struct klwip_ops g_klwip_ops;
-static kt_mutex_t g_klwip_lock;
-static kt_wait_queue_t g_klwip_irq_wq;
+static struct kd_host *g_klwip_host;
+static struct kd_mutex *g_klwip_lock;
+static struct kd_event *g_klwip_irq_event;
+static struct kd_worker *g_klwip_worker;
 static bool g_klwip_ready;
-static bool g_klwip_lock_ready;
-static bool g_klwip_irq_wq_ready;
-static bool g_klwip_irq_pending;
 static bool g_klwip_worker_started;
 
 static uint32_t mykernel_klwip_now_ms(void *ctx)
 {
     (void)ctx;
-    return (uint32_t)(kt_time_now_ns() / 1000000ULL);
-}
-
-static bool mykernel_klwip_irq_pending_cb(void *arg)
-{
-    (void)arg;
-    return g_klwip_irq_pending;
-}
-
-static void mykernel_klwip_irq_set_cb(void *arg)
-{
-    (void)arg;
-    g_klwip_irq_pending = true;
-}
-
-static void mykernel_klwip_irq_clear_cb(void *arg)
-{
-    (void)arg;
-    g_klwip_irq_pending = false;
+    return (uint32_t)(kd_now_ns(g_klwip_host) / KD_NS_PER_MS);
 }
 
 static void mykernel_klwip_worker_entry(void *arg)
@@ -53,10 +34,7 @@ static void mykernel_klwip_worker_entry(void *arg)
     (void)arg;
 
     for (;;) {
-        (void)kt_wait_queue_wait(&g_klwip_irq_wq,
-                                 mykernel_klwip_irq_pending_cb, NULL, 10U);
-        kt_wait_queue_update(&g_klwip_irq_wq,
-                             mykernel_klwip_irq_clear_cb, NULL);
+        (void)kd_event_wait_timeout(g_klwip_irq_event, 10ULL * KD_NS_PER_MS);
         mykernel_klwip_lock();
         mykernel_klwip_poll();
         mykernel_klwip_unlock();
@@ -75,26 +53,25 @@ static void mykernel_klwip_assert_failed(void *ctx, const char *message)
 
 void mykernel_klwip_lock(void)
 {
-    kt_mutex_lock(&g_klwip_lock);
+    kd_mutex_lock(g_klwip_lock);
 }
 
 void mykernel_klwip_unlock(void)
 {
-    kt_mutex_unlock(&g_klwip_lock);
+    kd_mutex_unlock(g_klwip_lock);
 }
 
 bool mykernel_klwip_init(void)
 {
     if (g_klwip_ready)
         return true;
-    if (!g_klwip_lock_ready) {
-        kt_mutex_init(&g_klwip_lock);
-        g_klwip_lock_ready = true;
-    }
-    if (!g_klwip_irq_wq_ready) {
-        kt_wait_queue_init(&g_klwip_irq_wq);
-        g_klwip_irq_wq_ready = true;
-    }
+    g_klwip_host = mykernel_kd_host();
+    if (g_klwip_lock == NULL)
+        g_klwip_lock = kd_mutex_create(g_klwip_host);
+    if (g_klwip_irq_event == NULL)
+        g_klwip_irq_event = kd_event_create(g_klwip_host);
+    if (g_klwip_lock == NULL || g_klwip_irq_event == NULL)
+        return false;
 
     g_klwip_ops.ctx = NULL;
     g_klwip_ops.now_ms = mykernel_klwip_now_ms;
@@ -108,7 +85,7 @@ bool mykernel_klwip_init(void)
     kb_debug_puts("klwip: loopback stack ready\n");
     if (!mykernel_klwip_socket_init())
         return false;
-    if (!mykernel_virtio_net_init())
+    if (!mykernel_virtio_net_init(g_klwip_irq_event))
         kb_debug_puts("klwip: no NIC, loopback only\n");
     return true;
 }
@@ -119,33 +96,23 @@ void mykernel_klwip_poll(void)
     klwip_poll();
 }
 
-void mykernel_klwip_irq(void)
-{
-    if (!g_klwip_irq_wq_ready)
-        return;
-    kt_wait_queue_signal_all(&g_klwip_irq_wq,
-                             mykernel_klwip_irq_set_cb, NULL);
-}
-
 bool mykernel_klwip_start(void)
 {
-    struct kt_task_attr attr;
-    struct kt_task *task;
+    struct kd_worker_attr attr;
 
     if (g_klwip_worker_started)
         return true;
-    if (!g_klwip_irq_wq_ready)
+    if (g_klwip_irq_event == NULL)
         return false;
 
+    attr.name = "klwip";
     attr.cpu = KB_CONFIG_CPU_COUNT > 1U ? 1U : 0U;
     attr.pinned = true;
-    attr.policy = KT_TASK_SCHED_NORMAL;
-    attr.rt_priority = 0U;
-    task = kt_task_create_kthread(mykernel_klwip_worker_entry, NULL,
-                                  &attr, "klwip");
-    if (task == NULL)
+    attr.priority = 0;
+    g_klwip_worker = kd_worker_create(g_klwip_host, &attr,
+                                      mykernel_klwip_worker_entry, NULL);
+    if (g_klwip_worker == NULL)
         return false;
-    kt_sched_enqueue(task);
     g_klwip_worker_started = true;
     return true;
 }

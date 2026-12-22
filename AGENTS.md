@@ -34,8 +34,8 @@ spinlock sections), and keep spinlocks IRQ-safe.
 ## Network and interval timers
 
 - lwIP is owned by `klwip` and initialized through `mykernel_klwip_init()`.
-  Every lwIP entry point must hold `mykernel_klwip_lock()`; host syscall paths use
-  the sleeping `kt_mutex`, not an IRQ-off spinlock.
+  Every lwIP entry point must hold `mykernel_klwip_lock()`; the lock is a
+  `kd_mutex` backed by a sleeping `kt_mutex`, not an IRQ-off spinlock.
 - `ks` socket syscalls are enabled with `KS_ENABLE_NET=1`. The host-net table is
   registered through `ks_set_net_ops()` from `src/net/klwip_socket.c`; it is not
   part of the generated host-ops contract.
@@ -46,9 +46,17 @@ spinlock sections), and keep spinlocks IRQ-safe.
   operations wait for the network worker and check pending signals/itimers.
 - QEMU user networking is wired through legacy VirtIO-Net: x86_64 I/O BAR0 with
   PCI INTx routed through IOAPIC GSI 22 to vector 0x31, AArch64 virtio-mmio with
-  GIC SPI `16 + slot`. The IRQ handler clears the device status and wakes the
-  `klwip` kernel worker, which is pinned to CPU1 and also polls every 10 ticks
-  for lwIP timers.
+  GIC SPI `16 + slot`. The IRQ handler clears the device status and signals a
+  `kd_event`. The `klwip` worker created with `kd_worker_create()` is pinned to
+  CPU1, waits on that event and also polls every 10 ms for lwIP timers.
+- `kd` is the driver runtime contract. `src/host/kd_host.c` implements its ops
+  with km, kt and the direct map; drivers use `kd_irq_*`, `kd_event_*`,
+  `kd_mutex_*`, `kd_worker_*`, `kd_dma_map` and `kd_now_ns`. Do not make drivers
+  call `kt_wait_queue`, `kt_mutex`, `kt_task_create_kthread` or
+  `km_host_virt_to_phys` directly.
+- `kd_event` is a binary event: signal sets it, a successful wait consumes it.
+  IRQ handlers only signal; workers/requesters consume. IRQ objects are supplied
+  by `virtio_transport.c` as `struct kd_irq`, so drivers do not encode vectors.
 - Virtio device state/feature negotiation and split virtqueues live in the
   `kvirtio` package. `src/virtio/virtio_transport.c` owns legacy PCI/MMIO
   discovery, register access and IOAPIC/GIC routing. `src/net/virtio_net.c` and
@@ -78,8 +86,9 @@ spinlock sections), and keep spinlocks IRQ-safe.
 
 - `src/block/virtio_blk.c` owns the block request protocol (header/data/status
   chains, `IN`/`OUT`/`FLUSH`), serializes one synchronous request with a
-  `kt_mutex`, and waits on a `kt_wait_queue` woken by the block IRQ. The block
-  IRQ is vector `0x32` on x86_64 and the virtio-mmio SPI on AArch64.
+  `kd_mutex`, and waits on a `kd_event` woken by the block IRQ. The block IRQ is
+  vector `0x32` on x86_64 and the virtio-mmio SPI on AArch64; both are hidden
+  behind the transport's `struct kd_irq`.
 - `tools/run-qemu.sh` copies the pristine seed `assets/virtio-blk.img` to
   `build/virtio-blk.img` if the working image is missing, then QEMU attaches
   that working copy through `virtio-blk-pci-transitional` (x86_64) or

@@ -42,14 +42,13 @@ is never modified. Delete `build/virtio-blk.img`, or run with
 ## Request path
 
 - One queue, queue 0, 256 entries;
-- one synchronous request at a time, serialized by a `kt_mutex`;
+- one synchronous request at a time, serialized by a `kd_mutex`;
 - a request is a descriptor chain of header, data pages and status;
-- data buffers are split at page boundaries and each page is described by its
-  physical address;
-- IRQ routing uses vector `0x32` on x86_64 (IOAPIC GSI for the block PCI slot)
-  and the virtio-mmio GIC SPI on AArch64;
-- the interrupt handler acknowledges the device and wakes a wait queue; the
-  waiting request checks the used ring and inspects the status byte;
+- data buffers are split at page boundaries and mapped with `kd_dma_map`;
+- IRQ routing is hidden behind the transport's `kd_irq` object; the handler
+  acknowledges the device and signals a `kd_event`;
+- the waiting request consumes the event, checks the used ring and inspects the
+  status byte;
 - supported requests: `VIRTIO_BLK_T_IN`, `VIRTIO_BLK_T_OUT`,
   `VIRTIO_BLK_T_FLUSH`.
 

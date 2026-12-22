@@ -10,15 +10,10 @@
 #include "virtio_net.h"
 
 #include "kb.h"
-#include "km.h"
 
+#include "kd_host.h"
 #include "klwip.h"
-#include "klwip_port.h"
 #include "virtio/virtio_transport.h"
-
-#if defined(__x86_64__)
-#include "ioapic.h"
-#endif
 
 #define VIRTIO_NET_F_MAC           (1U << 5)
 
@@ -30,14 +25,9 @@
 #define VIRTIO_NET_FRAME_MIN       60U
 #define VIRTIO_NET_BUF_SIZE        (VIRTIO_NET_HDR_LEN + VIRTIO_NET_FRAME_MAX)
 
-#if defined(__x86_64__)
-#define VIRTIO_NET_IRQ_VECTOR MYKERNEL_IRQ_NET_VECTOR
-#else
-#define VIRTIO_NET_IRQ_VECTOR 0U
-#endif
-
 struct virtio_net_buffer {
     uint8_t data[VIRTIO_NET_BUF_SIZE];
+    uint64_t dma;
 } __attribute__((aligned(16)));
 
 static uint8_t g_rx_queue_mem[KVIRTIO_QUEUE_MEMORY_SIZE(VIRTIO_NET_QUEUE_SIZE)]
@@ -52,6 +42,11 @@ static struct netif g_virtio_netif;
 static struct klwip_netif_ops g_virtio_netif_ops;
 static struct kvirtio_device g_device;
 static struct mykernel_virtio_transport g_transport;
+static struct kd_host *g_host;
+static struct kd_irq *g_irq;
+static struct kd_event *g_irq_event;
+static uint64_t g_rx_queue_dma;
+static uint64_t g_tx_queue_dma;
 static uint32_t g_rx_refill_pending;
 static uint32_t g_tx_batch_depth;
 static bool g_tx_notify_pending;
@@ -77,7 +72,7 @@ static int virtio_net_rx_refill(bool notify_batch)
         if (id < 0)
             break;
         buffer = &g_rx_buffers[id];
-        g_rx_queue.desc[id].addr = km_host_virt_to_phys(buffer->data);
+        g_rx_queue.desc[id].addr = buffer->dma;
         g_rx_queue.desc[id].len = (uint32_t)sizeof(buffer->data);
         g_rx_queue.desc[id].flags = KVIRTIO_DESC_F_WRITE;
         g_rx_queue.desc[id].next = 0U;
@@ -129,7 +124,7 @@ static void virtio_net_tx_commit(int id, size_t padded_len)
 {
     struct virtio_net_buffer *buffer = &g_tx_buffers[id];
 
-    g_tx_queue.desc[id].addr = km_host_virt_to_phys(buffer->data);
+    g_tx_queue.desc[id].addr = buffer->dma;
     g_tx_queue.desc[id].len = (uint32_t)(VIRTIO_NET_HDR_LEN + padded_len);
     g_tx_queue.desc[id].flags = 0U;
     g_tx_queue.desc[id].next = 0U;
@@ -229,8 +224,9 @@ static int virtio_net_recv(void *ctx, uint8_t *frame, size_t maxlen)
 static void virtio_net_irq_handler(void *arg)
 {
     (void)arg;
+    kd_irq_ack(g_irq);
     kvirtio_device_ack_interrupt(&g_device);
-    mykernel_klwip_irq();
+    kd_event_signal(g_irq_event);
 }
 
 static void virtio_net_log_mac(void)
@@ -251,7 +247,7 @@ static void virtio_net_log_mac(void)
     kb_debug_puts(" ip=10.0.2.15/24\n");
 }
 
-bool mykernel_virtio_net_init(void)
+bool mykernel_virtio_net_init(struct kd_event *irq_event)
 {
     uint64_t device_features;
     uint64_t wanted_features;
@@ -262,6 +258,8 @@ bool mykernel_virtio_net_init(void)
 
     if (g_virtio_net_ready)
         return true;
+    g_host = mykernel_kd_host();
+    g_irq_event = irq_event;
     if (!mykernel_virtio_transport_probe(&g_transport,
                                          KVIRTIO_DEVICE_ID_NET)) {
         kb_debug_puts("virtio-net: no legacy virtio-net device\n");
@@ -307,10 +305,28 @@ bool mykernel_virtio_net_init(void)
         kvirtio_device_fail(&g_device);
         return false;
     }
-    if (!kvirtio_queue_setup(&g_rx_queue,
-                             km_host_virt_to_phys(g_rx_queue_mem)) ||
-        !kvirtio_queue_setup(&g_tx_queue,
-                             km_host_virt_to_phys(g_tx_queue_mem))) {
+    if (!kd_dma_map(g_host, g_rx_queue_mem, sizeof(g_rx_queue_mem),
+                    KD_DMA_BIDIRECTIONAL, &g_rx_queue_dma) ||
+        !kd_dma_map(g_host, g_tx_queue_mem, sizeof(g_tx_queue_mem),
+                    KD_DMA_BIDIRECTIONAL, &g_tx_queue_dma)) {
+        kb_debug_puts("virtio-net: queue dma map failed\n");
+        kvirtio_device_fail(&g_device);
+        return false;
+    }
+    for (uint32_t i = 0U; i < VIRTIO_NET_QUEUE_SIZE; i++) {
+        if (!kd_dma_map(g_host, g_rx_buffers[i].data,
+                        sizeof(g_rx_buffers[i].data), KD_DMA_FROM_DEVICE,
+                        &g_rx_buffers[i].dma) ||
+            !kd_dma_map(g_host, g_tx_buffers[i].data,
+                        sizeof(g_tx_buffers[i].data), KD_DMA_TO_DEVICE,
+                        &g_tx_buffers[i].dma)) {
+            kb_debug_puts("virtio-net: buffer dma map failed\n");
+            kvirtio_device_fail(&g_device);
+            return false;
+        }
+    }
+    if (!kvirtio_queue_setup(&g_rx_queue, g_rx_queue_dma) ||
+        !kvirtio_queue_setup(&g_tx_queue, g_tx_queue_dma)) {
         kb_debug_puts("virtio-net: queue setup failed\n");
         kvirtio_device_fail(&g_device);
         return false;
@@ -326,9 +342,8 @@ bool mykernel_virtio_net_init(void)
      * first interrupt immediately after the queues become active, and an
      * already-high level line must not be left waiting for a later edge.
      */
-    if (!mykernel_virtio_transport_register_irq(
-            &g_transport, VIRTIO_NET_IRQ_VECTOR, virtio_net_irq_handler,
-            NULL)) {
+    g_irq = mykernel_virtio_transport_irq(&g_transport);
+    if (!kd_irq_request(g_irq, virtio_net_irq_handler, NULL)) {
         kb_debug_puts("virtio-net: irq setup failed\n");
         kvirtio_device_fail(&g_device);
         return false;

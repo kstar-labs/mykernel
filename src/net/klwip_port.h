@@ -20,9 +20,6 @@ void mykernel_klwip_unlock(void);
 /* Poll the NIC RX queue and then lwIP timers/loopback. Lock must be held. */
 void mykernel_klwip_poll(void);
 
-/* Wake the network worker from the NIC IRQ handler. */
-void mykernel_klwip_irq(void);
-
 /* Create the dedicated network poll/receive worker. */
 bool mykernel_klwip_start(void);
 
