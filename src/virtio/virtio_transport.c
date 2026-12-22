@@ -296,6 +296,40 @@ static uint64_t transport_read_config64(void *ctx, uint32_t offset)
 #endif
 }
 
+static bool transport_irq_request(void *ctx, void (*handler)(void *),
+                                  void *arg)
+{
+    struct mykernel_virtio_transport *transport =
+        (struct mykernel_virtio_transport *)ctx;
+
+    return mykernel_virtio_transport_register_irq(
+        transport, transport->irq_vector, handler, arg);
+}
+
+static void transport_irq_ack(void *ctx)
+{
+    (void)ctx;
+}
+
+static void transport_irq_free(void *ctx)
+{
+    struct mykernel_virtio_transport *transport =
+        (struct mykernel_virtio_transport *)ctx;
+
+#if defined(__x86_64__)
+    if (transport->irq_vector != 0U)
+        mykernel_irq_register(transport->irq_vector, NULL, NULL);
+#else
+    (void)transport;
+#endif
+}
+
+static const struct kd_irq_ops g_transport_irq_ops = {
+    .request = transport_irq_request,
+    .ack = transport_irq_ack,
+    .free = transport_irq_free,
+};
+
 static void transport_init_ops(struct mykernel_virtio_transport *transport)
 {
     transport->ops.ctx = transport;
@@ -381,8 +415,23 @@ bool mykernel_virtio_transport_probe(struct mykernel_virtio_transport *transport
         return false;
     if (!transport_probe_platform(transport, device_id))
         return false;
+    transport->irq_vector = 0U;
+#if defined(__x86_64__)
+    if (device_id == KVIRTIO_DEVICE_ID_NET)
+        transport->irq_vector = MYKERNEL_IRQ_NET_VECTOR;
+    else if (device_id == KVIRTIO_DEVICE_ID_BLOCK)
+        transport->irq_vector = MYKERNEL_IRQ_BLOCK_VECTOR;
+#endif
+    transport->irq.ops = &g_transport_irq_ops;
+    transport->irq.ctx = transport;
     transport_init_ops(transport);
     return true;
+}
+
+struct kd_irq *mykernel_virtio_transport_irq(
+    struct mykernel_virtio_transport *transport)
+{
+    return transport != NULL ? &transport->irq : NULL;
 }
 
 bool mykernel_virtio_transport_register_irq(

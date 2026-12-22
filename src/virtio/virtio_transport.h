@@ -2,6 +2,7 @@
 #define MYKERNEL_VIRTIO_TRANSPORT_H
 
 #include "ktypes.h"
+#include "kd.h"
 #include "kvirtio.h"
 
 /*
@@ -13,6 +14,8 @@
  */
 struct mykernel_virtio_transport {
     struct kvirtio_transport_ops ops;
+    struct kd_irq irq;
+    uint32_t irq_vector;
 #if defined(__x86_64__)
     uint16_t io_base;
     uint32_t irq_gsi;
@@ -33,5 +36,9 @@ bool mykernel_virtio_transport_probe(struct mykernel_virtio_transport *transport
 bool mykernel_virtio_transport_register_irq(
     struct mykernel_virtio_transport *transport, uint32_t vector,
     void (*handler)(void *), void *arg);
+
+/* Return the transport-owned kd IRQ object for this device. */
+struct kd_irq *mykernel_virtio_transport_irq(
+    struct mykernel_virtio_transport *transport);
 
 #endif /* MYKERNEL_VIRTIO_TRANSPORT_H */

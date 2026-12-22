@@ -50,3 +50,8 @@ source = "path:../klwip"
 [[package]]
 name = "kvirtio"
 source = "path:../kvirtio"
+
+# Local kd checkout: cross-kernel driver runtime.
+[[package]]
+name = "kd"
+source = "path:../kd"

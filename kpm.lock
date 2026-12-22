@@ -10,14 +10,14 @@ name = "x86_64-qemu-q35-multiboot1"
 arch = "x86_64"
 platform = "qemu-q35"
 boot = "multiboot1"
-config_hash = "be8ae650e893ab34f2d69df4ba0abb544f7c7de714e9cc66a360adbc06ec8634"
+config_hash = "ee568c592c1e035c19ebbb387aaf3c0a5981c061c2dc91306354f6daccf21787"
 
 [[target]]
 name = "aarch64-qemu-virt"
 arch = "aarch64"
 platform = "qemu-virt"
 boot = "arm64-image"
-config_hash = "2e7f9ba69ecc523397f5878f1be6291636f01d40db958566e26e62d00facb9c6"
+config_hash = "3bacbed946c8ca00c9800d4c3338a243b9684c31ba162135b161511da7074da3"
 
 [[package]]
 name = "kb"
@@ -178,6 +178,22 @@ include = ["include"]
 build_cflags = []
 build_sources = ["kpm/kvirtio_impl.c"]
 manifest_hash = "963bb2451858011db910dcb9c944f163c309efe200729c658f941226b1294316"
+
+[[package]]
+name = "kd"
+version = "0.1.0"
+license = "MIT"
+contract = "kd-host-1"
+repository = "https://github.com/kstar-labs/kd"
+source = "path:../kd"
+source_commit = "b9b7977d77a9821f3e1d2e63e0118e03bd6b715a"
+source_dirty = false
+generator = []
+generator_version = ""
+include = ["include"]
+build_cflags = []
+build_sources = []
+manifest_hash = "fa3159f26b4180fd0629cd29d18dab7b0a03320a9175301d40cf5d0dcc8123b5"
 
 [[artifact]]
 package = "kb"
@@ -341,6 +357,12 @@ path = "kpm/kvirtio_impl.c"
 sha256 = "64e88df627496501e3d858503e435acf1cad65b3f500c6493bbfae3d5af83cb4"
 size = 87
 
+[[artifact]]
+package = "kd"
+path = "include/kd.h"
+sha256 = "be8baef6df4626ab3cddd131d9a0a4203c019336d2a37b256e9b47e9501c55b1"
+size = 9282
+
 [[dependency]]
 package = "kb"
 name = "ktypes"
@@ -397,6 +419,12 @@ resolved = "0.1.0"
 
 [[dependency]]
 package = "kvirtio"
+name = "ktypes"
+constraint = "^0.1"
+resolved = "0.1.0"
+
+[[dependency]]
+package = "kd"
 name = "ktypes"
 constraint = "^0.1"
 resolved = "0.1.0"
