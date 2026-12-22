@@ -236,6 +236,12 @@ bool mykernel_klwext4_selftest(void)
         mykernel_klwext4_unlock();
         return false;
     }
+    rc = mykernel_klwext4_flush_device();
+    if (rc != EOK) {
+        fail_test("virtio-blk flush", rc);
+        mykernel_klwext4_unlock();
+        return false;
+    }
 
     rc = ext4_fopen(&file, TEST_PATH_PERF, "rb");
     if (rc != EOK) {

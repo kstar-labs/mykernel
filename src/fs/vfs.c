@@ -891,6 +891,8 @@ int64_t vfs_fsync(int fd)
         return rc;
     mykernel_klwext4_lock();
     rc = ext4_cache_flush(ext4_path);
+    if (rc == EOK)
+        rc = mykernel_klwext4_flush_device();
     mykernel_klwext4_unlock();
     return rc == EOK ? 0 : -rc;
 }

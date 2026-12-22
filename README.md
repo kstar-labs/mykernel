@@ -9,8 +9,7 @@
 - `kproc` 持有 Linux 每进程状态（signal/futex/task policy/credentials/process groups）、fd 表、文件对象引用和用户区 mmap/mremap；
 - 通过 `ks` 分发 Linux syscall；
 - 提供只读 ramfs（作为 host 文件对象和业务实现）；
-- 完成 klwext4 Stage 1 + Stage 2：16 MiB RAM block device、核内 ext4 挂载、VFS
-  分发和 `/mnt` 用户态读写；启动时运行自测和 4 MiB 顺序读写探针；
+- 完成 klwext4 + virtio-blk：从 QEMU raw disk 读取 ext4 镜像并挂载到 `/mnt`，无设备/挂载失败时回退到 16 MiB RAM block device；启动时做 virtio-blk raw read/write/flush 自测、ext4 自测和 4 MiB 顺序读写探针；
 - 完成 klwip 网络栈：lwIP 2.2.0、VirtIO-Net（x86_64 PCI / AArch64 MMIO，中断 + 独立网络 worker）、ks TCP/UDP/RAW socket，并可用 BusyBox `ping`、`nc` 和 `wget`（HTTP）；
 - 抽出 kvirtio 通用 virtio 核心（status/feature、split virtqueue、avail/used ring、queue setup/notify）；mykernel 只保留 PCI/MMIO transport 和 net 设备语义；
 - 由 `kproc_process` + `kt task_ext` 管理用户任务，支持 `fork`/`execve`/`wait`/`exit`；
@@ -129,7 +128,10 @@ kt: controller enqueued
 kt: workers joined, cpu mask=0x000000000000000f
 kt: kt demo complete
 klwext4: stage 1 start
-klwext4: ram0 0x0000000000000010 MiB mounted at /mnt/
+virtio-blk: capacity=0x000000000000a000 sectors flush=yes
+virtio-blk: raw selftest start
+virtio-blk: raw selftest PASS
+klwext4: vda 0x0000000000000014 MiB mounted at /mnt/
 klwext4: vfs /mnt ready
 klwext4: selftest PASS
 klwext4: perf seq_write bytes=4194304 ns=... MiB/s=...
@@ -173,28 +175,40 @@ kt: entering embedded user ELF
 aarch64-usertest-ok
 ```
 
-## klwext4 Stage 1 + Stage 2
+## klwext4 与 virtio-blk 磁盘
 
 `klwext4` 已作为 KPM 包接入两个 target，源码入口在：
 
 ```text
-src/fs/klwext4_port.c      allocator ops、RAM block ops、全局 kt_mutex、mkfs/mount
+src/fs/klwext4_port.c      allocator ops、virtio-blk/RAM block ops、全局 kt_mutex、挂载
 src/fs/klwext4_selftest.c  启动自测和 4 MiB 顺序读写探针
+src/block/virtio_blk.c     legacy virtio-blk 驱动（read/write/flush）
 src/fs/vfs.c               /mnt 挂载表、ramfs/ext4 分发、ext4 OFD 和元数据转换
 ```
 
-Stage 1 的行为：
+当前启动流程：
 
-- 从 PMM 分配 16 MiB RAM，注册为 `ram0`（512 字节扇区）；
+- `mykernel_virtio_blk_init()` 探测 legacy virtio-blk；读取 capacity、配置 IRQ、
+  建立 queue 0；
+- 读取 ext4 superblock，确定文件系统大小；如果镜像末尾有预留空间，先在预留区内
+  执行 raw write/flush/read 自测，不碰 ext4 元数据；
+- 注册 `vda`（512 字节扇区），把镜像中已有的 ext4 挂载到 `/mnt/`，不执行
+  `ext4_mkfs`；
+- 没有 virtio-blk 设备、或单独挂载失败时，回退到原来的 16 MiB RAM block device
+  `ram0`，再执行 `ext4_mkfs`；
 - allocator 使用 `klwext4_ops` 桥接 `mykernel_kmalloc`/`kfree`，带隐藏 size header
   以支持 `realloc`；
-- 块设备使用 `klwext4_block_ops`，实现扇区读写回调和范围检查；
 - 所有 ext4 调用由一把全局 `kt_mutex_t` 串行化；
-- 启动时执行 `ext4_mkfs`，挂载到 `/mnt/`，运行文件读写、rename、目录扫描和删除
-  自测，然后运行 4 MiB 顺序写/读探针；
+- 启动时运行文件读写、rename、目录扫描和删除自测，然后运行 4 MiB 顺序写/读探针；
+- `ext4_cache_flush()` 之后通过 `mykernel_klwext4_flush_device()` 发送
+  `VIRTIO_BLK_T_FLUSH`；`vfs_fsync()` 和启动自测都走这条路径；
 - 为容纳 lwext4 的 64-block bcache，`km` slab 的 `max_large` 从 16 提升到 128。
 
-Stage 2 把该挂载暴露给用户态：
+磁盘镜像、QEMU 参数、请求格式和当前限制见
+[docs/virtio-blk.md](docs/virtio-blk.md)。镜像默认以 `snapshot=on` 运行，写入在
+QEMU 退出后丢弃；去掉 `snapshot=on` 才能验证跨启动持久化。
+
+把该挂载暴露给用户态：
 
 - `vfs` 用 mount table 将 `/mnt` 路由到 ext4，其余路径继续走 ramfs；
 - `ks_host_file_*` 全部先进入 VFS，再按路径或 fd 所属后端分发；
@@ -209,12 +223,13 @@ Stage 2 把该挂载暴露给用户态：
 - BusyBox 已验证可以执行 `ls`、`cat`、`echo >`、`>>`、`mkdir`、`mv`、`cp`、`rm`、
   `rmdir`、`find`、`du`、`stat`、`stat -f`、`chmod`、`chown`、`touch`、`tar`
   等操作；`tar` 解包验证了硬链接、symlink 创建和 symlink 的 readlink 显示，
-  也验证了 FIFO 节点创建。`/mnt` 是可写的 RAM-backed ext4。
+  也验证了 FIFO 节点创建。`/mnt` 是可写 ext4，后端是 virtio-blk 镜像或 RAM 回退。
 
 当前边界的要点：
 
 - `/` 仍然是只读 ramfs，`/mnt` 是唯一挂载的 ext4 子树；rootfs 还未切到 ext4；
-- RAM 盘每次启动重新创建，不能持久化；
+- 默认 QEMU target 用 `snapshot=on` 挂载 virtio-blk 镜像，写入在 QEMU 退出后丢弃；
+  去掉 snapshot 才能验证持久化。没有 virtio-blk 时回退到每次启动重新创建的 RAM 盘；
 - ext4 文件还不支持文件 mmap，poll/epoll 对 ext4 普通文件的语义也未完整接入；
 - lwext4 的路径查找不解析 symlink；`symlinkat`/`readlinkat` 可以创建/查询链接，
   但 `open` 不会跟随 symlink，`mknodat` 也只创建节点而没有设备 I/O；
@@ -223,7 +238,8 @@ Stage 2 把该挂载暴露给用户态：
 - open 的 ext4 OFD 执行 fstat/fchmod/fchown 时仍按其打开时保存的路径查找；
   rename/unlink 后这些元数据操作可能不反映原 inode，open 后 unlink 也尚未实现；
 - 精确墙钟时间尚未接入，当前文件时间戳基于单调时钟/开机秒数；
-- 没有 virtio-blk 或真实块设备驱动，ext4 目前只跑在 RAM blockdev 上。
+- virtio-blk 当前一次只提交一个同步请求、单 queue、queue size 256；还不支持
+  multiqueue、discard、write-zeroes 或 zone 操作。
 
 ## klwip 网络栈与 VirtIO-Net
 
@@ -301,8 +317,9 @@ src/virtio/virtio_transport.c  legacy virtio-pci / virtio-mmio transport 和 IRQ
   和 `fork`/`exec`/`wait`/`exit`。
 - 只读 ramfs：`/`、`/bin`、`/dev`、`/etc`、`/hello` 等；
   `/etc/passwd`、`/etc/group` 提供 root 用户信息。
-- klwext4 Stage 1 + Stage 2：PMM RAM block device、allocator/block ops、全局 FS
-  mutex、启动自测和顺序吞吐探针；`/mnt` 是 VFS 挂载的可写 ext4 子树。
+- klwext4 + virtio-blk：QEMU raw disk 的 ext4 挂载（无设备时回退 PMM RAM block
+  device）、allocator/block ops、全局 FS mutex、启动自测和顺序吞吐探针；`/mnt`
+  是 VFS 挂载的可写 ext4 子树。
 - klwip 网络：lwIP 2.2.0 IPv4 raw API、loopback、VirtIO-Net（PCI/MMIO、INTx/SPI 中断和
   独立网络 worker）、TCP/UDP/RAW socket、`ping`/`nc`/`wget`（HTTP）；固定 IP 为
   `10.0.2.15/24`，网关 `10.0.2.2`。
@@ -332,7 +349,8 @@ src/arch/                   x86_64 与 AArch64 架构入口、trap/CPU/SMP/中�
 src/arch/aarch64/           AArch64 向量、GICv3、初始用户态入口等
 src/core/                   内存、串口、backtrace 和 kalg allocator 适配
 src/embed/                  内嵌 BusyBox 与 usertest 镜像封装
-src/fs/                     ramfs、VFS、klwext4 kernel port 和 Stage 1 自测
+src/fs/                     ramfs、VFS、klwext4 kernel port 和启动自测
+src/block/                  legacy virtio-blk 驱动（read/write/flush）
 src/host/                   kb/km/kt/ks host ports 和注册
 src/net/                    klwip host ops、lwIP 初始化、socket 层、VirtIO-Net 和自测
 src/virtio/                 mykernel 的 legacy virtio PCI/MMIO transport
@@ -342,6 +360,8 @@ linker/                     x86_64 与 AArch64 内核链接脚本
 user_test/                  嵌入式测试 ELF 的小程序（x86_64 与 AArch64）
 assets/busybox-x86_64       静态 x86_64 BusyBox 镜像
 assets/busybox-aarch64      静态 AArch64 BusyBox 镜像
+assets/virtio-blk.img       20 MiB 测试磁盘（16 MiB ext4 + 4 MiB raw tail）
+tools/make-virtio-blk-image.sh  重建上述测试磁盘
 third_party/busybox/        BusyBox 源码与构建配置
 .kpm/vendor/                KPM 生成的 k* 单头文件（已 vendored，含 kproc、kalg）
 ```
@@ -357,7 +377,8 @@ third_party/busybox/        BusyBox 源码与构建配置
 - `execve` 目前从 ramfs 加载嵌入的 BusyBox 镜像（`/proc/self/exe` 和 `/bin/*`
   路径），还不支持任意 ELF。
 - `/` 是只读虚拟 ramfs；根目录下文件创建和写入尚未实现，`chdir`/`getcwd` 已有最小实现。
-  `/mnt` 是可写 RAM-backed ext4。因此 `vi` 在根目录下仍不能保存，需后续切换 rootfs。
+  `/mnt` 是可写 ext4（virtio-blk 或 RAM 回退）。因此 `vi` 在根目录下仍不能保存，
+  需后续切换 rootfs。
 - `/proc` 尚未实现，`ps`、`free` 等依赖 `/proc` 的 applet 会报告缺失；
   `ping`、`nc` 和 `wget`（HTTP）已可用，但 `ifconfig`/`ip`/`route` 仍缺少 socket
   ioctl 和 `/proc/net`。
@@ -365,10 +386,11 @@ third_party/busybox/        BusyBox 源码与构建配置
   BusyBox 镜像。
 - `TIOCGPGRP`、`getpgrp`、`setpgid` 等作业控制接口未实现，因此交互 shell 启动时会
   显示 `can't access tty; job control turned off`，但命令可以正常运行。
-- 还没有真实块设备驱动/virtio-blk；ext4 仅位于 RAM blockdev，重启后不保留，且 ext4
-  文件暂不支持 mmap、poll/epoll 语义和 open-unlink。网络侧已接入 legacy INTx/SPI
-  中断和独立 worker，但还不支持 MSI-X、多队列、`socketpair`/SCM_RIGHTS fd 传递和
-  `wget` HTTPS。
+- virtio-blk 已有真实块设备驱动和 ext4 挂载，但当前单请求、单 queue、queue size
+  256，不支持 multiqueue/discard/write-zeroes；默认镜像用 `snapshot=on`，跨启动持久化
+  需要去掉 snapshot。ext4 文件暂不支持 mmap、poll/epoll 语义和 open-unlink。网络侧
+  已接入 legacy INTx/SPI 中断和独立 worker，但还不支持 MSI-X、多队列、
+  `socketpair`/SCM_RIGHTS fd 传递和 `wget` HTTPS。
 
 ## 第三方组件
 

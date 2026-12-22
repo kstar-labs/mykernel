@@ -190,9 +190,13 @@ static bool transport_setup_queue(void *ctx, uint16_t queue, uint16_t size,
 #if defined(__x86_64__)
     (void)align;
     io_outw((uint16_t)(transport->io_base + 14U), queue);
-    if ((uint32_t)io_inw((uint16_t)(transport->io_base + 12U)) < size)
+    /*
+     * Legacy virtio-pci exposes the device-defined queue size as a read-only
+     * register. The driver must have sized its memory for exactly this value;
+     * silently accepting a mismatch corrupts the used ring layout.
+     */
+    if ((uint32_t)io_inw((uint16_t)(transport->io_base + 12U)) != size)
         return false;
-    io_outw((uint16_t)(transport->io_base + 12U), size);
     io_outl((uint16_t)(transport->io_base + 8U), (uint32_t)(pa >> 12U));
     return true;
 #else

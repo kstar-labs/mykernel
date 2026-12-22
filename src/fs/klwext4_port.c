@@ -11,12 +11,18 @@
 
 #include "klwext4.h"
 
+#include "block/virtio_blk.h"
 #include "vfs.h"
 
 #define KLWEXT4_RAM_DISK_MIB   16U
 #define KLWEXT4_SECTOR_SIZE    512U
 #define KLWEXT4_MOUNT_POINT    "/mnt/"
 #define KLWEXT4_DEVICE_NAME    "ram0"
+#define KLWEXT4_VIRTIO_NAME    "vda"
+#define KLWEXT4_SUPER_SECTOR   2U
+#define KLWEXT4_EXT4_MAGIC_OFF 0x38U
+#define KLWEXT4_EXT4_BLOCKS_LO 0x04U
+#define KLWEXT4_EXT4_LOG_BLOCK 0x18U
 
 #define KLWEXT4_ALLOC_MAGIC    0x4B4C574558543421ULL
 
@@ -32,6 +38,7 @@ struct mykernel_klwext4_state {
     bool disk_allocated;
     bool device_registered;
     bool mounted;
+    bool use_virtio;
 
     uint64_t disk_pa;
     size_t disk_pages;
@@ -199,6 +206,50 @@ static int ram_write(void *ctx, uint64_t block, const void *buf, uint32_t count)
     return EOK;
 }
 
+static int virtio_disk_read(void *ctx, uint64_t block, void *buf,
+                            uint32_t count)
+{
+    (void)ctx;
+    return mykernel_virtio_blk_read(block, buf, count);
+}
+
+static int virtio_disk_write(void *ctx, uint64_t block, const void *buf,
+                             uint32_t count)
+{
+    (void)ctx;
+    return mykernel_virtio_blk_write(block, buf, count);
+}
+
+static uint32_t read_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static bool virtio_ext4_sectors(uint64_t *fs_sectors)
+{
+    uint8_t sb[KLWEXT4_SECTOR_SIZE];
+    uint64_t sector_count = mykernel_virtio_blk_sector_count();
+    uint64_t fs_bytes;
+    uint32_t blocks;
+    uint32_t log_block_size;
+
+    if (mykernel_virtio_blk_read(KLWEXT4_SUPER_SECTOR, sb, 1U) != 0)
+        return false;
+    if ((uint16_t)sb[KLWEXT4_EXT4_MAGIC_OFF] != 0x53U ||
+        (uint16_t)sb[KLWEXT4_EXT4_MAGIC_OFF + 1U] != 0xEFU)
+        return false;
+    blocks = read_le32(sb + KLWEXT4_EXT4_BLOCKS_LO);
+    log_block_size = read_le32(sb + KLWEXT4_EXT4_LOG_BLOCK);
+    if (blocks == 0U || log_block_size > 6U)
+        return false;
+    fs_bytes = (uint64_t)blocks * (1024ULL << log_block_size);
+    if (fs_bytes == 0U || fs_bytes > sector_count * KLWEXT4_SECTOR_SIZE)
+        return false;
+    *fs_sectors = fs_bytes / KLWEXT4_SECTOR_SIZE;
+    return true;
+}
+
 void mykernel_klwext4_lock(void)
 {
     kt_mutex_lock(&g_klwext4.lock);
@@ -207,6 +258,16 @@ void mykernel_klwext4_lock(void)
 void mykernel_klwext4_unlock(void)
 {
     kt_mutex_unlock(&g_klwext4.lock);
+}
+
+int mykernel_klwext4_flush_device(void)
+{
+    int rc;
+
+    if (!g_klwext4.use_virtio)
+        return 0;
+    rc = mykernel_virtio_blk_flush();
+    return rc == 0 ? 0 : EIO;
 }
 
 static void init_failure(const char *what, int rc)
@@ -226,7 +287,8 @@ static void init_cleanup_locked(void)
         g_klwext4.mounted = false;
     }
     if (g_klwext4.device_registered) {
-        (void)klwext4_blockdev_unregister(KLWEXT4_DEVICE_NAME);
+        (void)klwext4_blockdev_unregister(
+            g_klwext4.use_virtio ? KLWEXT4_VIRTIO_NAME : KLWEXT4_DEVICE_NAME);
         g_klwext4.device_registered = false;
     }
     if (g_klwext4.disk_allocated) {
@@ -236,6 +298,8 @@ static void init_cleanup_locked(void)
         g_klwext4.disk = NULL;
         g_klwext4.disk_pa = 0U;
     }
+    g_klwext4.use_virtio = false;
+    g_klwext4.disk_size = 0U;
 }
 
 bool mykernel_klwext4_init(void)
@@ -260,6 +324,56 @@ bool mykernel_klwext4_init(void)
         init_failure("klwext4_set_ops", rc);
         mykernel_klwext4_unlock();
         return false;
+    }
+
+    if (mykernel_virtio_blk_init()) {
+        uint64_t vda_sectors = mykernel_virtio_blk_sector_count();
+        uint64_t fs_sectors = 0U;
+        bool have_fs = virtio_ext4_sectors(&fs_sectors);
+
+        if (have_fs && fs_sectors < vda_sectors) {
+            if (!mykernel_virtio_blk_selftest(fs_sectors))
+                kb_debug_puts("klwext4: virtio-blk raw selftest failed\n");
+        } else {
+            kb_debug_puts("klwext4: no reserved raw test sector\n");
+        }
+
+        g_klwext4.use_virtio = true;
+        g_klwext4.disk_size = vda_sectors * KLWEXT4_SECTOR_SIZE;
+        g_klwext4.block_ops.ctx = &g_klwext4;
+        g_klwext4.block_ops.read = virtio_disk_read;
+        g_klwext4.block_ops.write = virtio_disk_write;
+
+        rc = klwext4_blockdev_register(KLWEXT4_VIRTIO_NAME,
+                                       &g_klwext4.block_ops,
+                                       KLWEXT4_SECTOR_SIZE, vda_sectors);
+        if (rc == EOK) {
+            g_klwext4.device_registered = true;
+            rc = ext4_mount(KLWEXT4_VIRTIO_NAME, KLWEXT4_MOUNT_POINT, false);
+            if (rc == EOK) {
+                g_klwext4.mounted = true;
+                rc = vfs_mount_ext4(KLWEXT4_MOUNT_POINT);
+                if (rc >= 0) {
+                    mykernel_klwext4_unlock();
+                    g_klwext4.ready = true;
+                    kb_debug_puts("klwext4: vda ");
+                    kb_debug_hex64(vda_sectors * KLWEXT4_SECTOR_SIZE /
+                                   (1024ULL * 1024ULL));
+                    kb_debug_puts(" MiB mounted at ");
+                    kb_debug_puts(KLWEXT4_MOUNT_POINT);
+                    kb_debug_puts("\n");
+                    kb_debug_puts("klwext4: vfs /mnt ready\n");
+                    return true;
+                }
+                init_failure("vfs_mount_ext4", rc);
+            } else {
+                init_failure("virtio ext4_mount", rc);
+            }
+        } else {
+            init_failure("virtio blockdev register", rc);
+        }
+        init_cleanup_locked();
+        kb_debug_puts("klwext4: virtio-blk mount failed, using ram0\n");
     }
 
     pages = (size_t)(disk_size / KM_PAGE_SIZE);
@@ -324,7 +438,10 @@ bool mykernel_klwext4_init(void)
 
     mykernel_klwext4_unlock();
     g_klwext4.ready = true;
-    kb_debug_puts("klwext4: ram0 ");
+    kb_debug_puts("klwext4: ");
+    kb_debug_puts(g_klwext4.use_virtio ? KLWEXT4_VIRTIO_NAME
+                                       : KLWEXT4_DEVICE_NAME);
+    kb_debug_puts(" ");
     kb_debug_hex64(disk_size / (1024ULL * 1024ULL));
     kb_debug_puts(" MiB mounted at ");
     kb_debug_puts(KLWEXT4_MOUNT_POINT);
