@@ -24,7 +24,7 @@ source = "git:https://github.com/kstar-labs/km#f5ceece29cc5024471fb8fe66850b101d
 
 [[package]]
 name = "kt"
-source = "git:https://github.com/kstar-labs/kt#ff959477210cd5fb45c05959df1e26c6711fca4a"
+source = "git:https://github.com/kstar-labs/kt#2e4baa32c7750a7e05dad2982659ee7da54edad3"
 
 # Linux ABI/kproc branch: kproc 0.4.0 and ks from its linux-abi-kproc branch.
 # kproc is listed first because its generated header is needed by ks's generator.

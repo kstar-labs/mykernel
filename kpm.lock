@@ -85,19 +85,19 @@ manifest_hash = "638abc3278f35231ec576d70c8e49e004943a7abc30987ecd0945499ec3a5d0
 
 [[package]]
 name = "kt"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 contract = "kt-host-1"
 repository = "https://github.com/kstar-labs/kt"
-source = "git:https://github.com/kstar-labs/kt#ff959477210cd5fb45c05959df1e26c6711fca4a"
-source_commit = "ff959477210cd5fb45c05959df1e26c6711fca4a"
+source = "git:https://github.com/kstar-labs/kt#2e4baa32c7750a7e05dad2982659ee7da54edad3"
+source_commit = "2e4baa32c7750a7e05dad2982659ee7da54edad3"
 source_dirty = false
 generator = ["make", "single-header"]
-generator_version = "0.1.0"
+generator_version = "0.2.0"
 include = ["include"]
 build_cflags = []
 build_sources = ["kpm/kt_impl.c"]
-manifest_hash = "08e631d1cb2651e17a72685762c3f1a0bebbe80880221572bb73d44edf0ede5f"
+manifest_hash = "6a086218905f7376780e08e7ea557f41d000fe7f7e2e64087e885893041c88e3"
 
 [[package]]
 name = "kproc"
@@ -290,8 +290,8 @@ size = 42
 [[artifact]]
 package = "kt"
 path = "include/kt.h"
-sha256 = "91a9374316240568a6f193d039509260a736e1dbb14d6f2762cf72d0568de2f7"
-size = 208523
+sha256 = "97155ae09d1352c575e07bd2210b9e1c60f3f0159271fccbdd64021955d05b5c"
+size = 228693
 
 [[artifact]]
 package = "kt"
